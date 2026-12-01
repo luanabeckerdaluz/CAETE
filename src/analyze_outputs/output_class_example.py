@@ -54,22 +54,48 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
 from joblib import load
-from tqdm.contrib.concurrent import thread_map
-from tqdm import tqdm
+
+import logging
+import colorlog
+
+import sys
+from loguru import logger
 
 
-# class pkz:
+# -------------------
+#     Setup Log
+# -------------------
 
-#     def __init__(self, filepath):
-#         # get_columns
-#         # self.columns
-#         # ...
+# Remove o handler padrão para evitar logs duplicados
+logger.remove()
 
-#     # self.columns = 
+LOG_FORMAT = (
+    "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
+    "<cyan>{function}</cyan> - "
+    "<level>{message}</level>"
+)
+
+# 1. Console: colorido e formatado
+logger.add(
+    sys.stderr,
+    format=LOG_FORMAT,
+    colorize=True,
+    level="DEBUG"
+)
+
+# 2. Arquivo: mesmo conteúdo, mas sem cores (texto puro)
+logger.add(
+    "meu_log.log",
+    format=LOG_FORMAT,
+    colorize=False,
+    mode="w",  # "w" para sobrescrever a cada execução
+    level="DEBUG"
+)
+
+# -------------------
+#      Classes
+# -------------------
     
-#     def read_columns(self, cols):
-#         # ...
-
 class gridcell_output_folder:
     
     def __init__(self, folder_path):
@@ -87,6 +113,13 @@ class gridcell_output_folder:
         self.pkzs_filepaths = []
         self.pkzs_spinup_filenames = []
         self.pkzs_experiment_filenames = []
+
+        self.csv_daily_path = self.gridcell_post_processing_folder_path / "daily_experiment.csv"
+        self.csv_area_path = self.gridcell_post_processing_folder_path / "area_experiment.csv"
+                
+        self.generated_daily_csv = True if self.csv_daily_path.exists() else False
+        self.generated_area_csv = True if self.csv_area_path.exists() else False
+
     
         # Change these values if your run has a different spinup or time range.
         self.FIRST_SPIN = 36
@@ -101,7 +134,9 @@ class gridcell_output_folder:
 
         # Check experiment start and end years
         if self.START_YEAR > self.END_YEAR:
-            raise ValueError("START_YEAR must not exceed END_YEAR!")
+            error_msg = f"START_YEAR ({self.START_YEAR}) must not exceed END_YEAR ({self.END_YEAR})!"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
 
         # Get all pkz filepaths
         self.pkzs_filepaths = self._list_all_pkz_files()
@@ -141,40 +176,26 @@ class gridcell_output_folder:
 
 
     def _validate_pkzs_column_names(self):
+        """Get column names from all pkz files and check integrity."""
+
+        # Get all column names in parallel
+        column_names_all_pkzs, pkz_filepaths = self.read_pkzs_parallel(debug_console=False, return_just_column_names = True)
+
         # Get column names of first pkz file
-        first_pkz_filename = self.pkzs_filepaths[0]
-        pkz_data = load(first_pkz_filename)
-        first_pkz_column_names = np.asarray([k for k in pkz_data.keys()])
-
-        # For the other pkzs, check if column names match
-        for pkz_filename in self.pkzs_filepaths[1:]:
-            pkz_data = load(pkz_filename)
-            pkz_column_names = np.asarray([k for k in pkz_data.keys()])
-
-            if not np.array_equal(first_pkz_column_names, pkz_column_names):
-                raise ValueError(
-                    f"Column names in file '{pkz_filename}' differ from the first pk file '{first_pkz_filename}'"
-                )
+        first_pkz_column_names = column_names_all_pkzs[0]
+        first_pkz_filename = pkz_filepaths[0]
+        
+        # Check if column names match
+        for column_names, pkz_filepath in zip(column_names_all_pkzs[1:], pkz_filepaths[1:]):
+            if not np.array_equal(first_pkz_column_names, column_names):
+                error_msg = f"Column names in file '{pkz_filepath}' differ from the first pk file '{first_pkz_filename}'"
+                logger.error(error_msg)
+                raise ValueError(error_msg)
 
         # At this point, all pkz column names are equal! So set self.pkzs_column_names
         # ... with first_pkz_column_names
         self.pkzs_column_names = first_pkz_column_names
 
-
-    def _check_if_all_csvs_were_generated(self):
-        # ...
-        # ...
-        # ...
-        # ...
-        # output_folder_for_csvs = f"post_processing/{self.gridcell_id}/"
-        # file.exists(f"{output_folder_for_csvs}/{self._csv_area_filename}")
-        # file.exists(f"{output_folder_for_csvs}/{self._csv_daily_filename}")
-        # ...
-        # ...
-        # ...
-        # ...
-        self.csvs_were_generated = True
-    
 
     # def _validate_folder_structure():
     #     # Precisa ter arquivos que começam com spin%d.pkz 
@@ -198,83 +219,204 @@ class gridcell_output_folder:
         return result
 
 
-    def generate_csvs(self, debug_console = False):
-        """Function to process one gridcell folder."""
+    def read_pkzs_parallel(self, max_workers=8, debug_console=False, return_just_column_names = False):
+        """Load all experiment pkz files in parallel and return the list of dicts."""
+        if debug_console:
+            logger.info("Reading pkzs...", flush=True)
 
-        start_time = time.perf_counter()
-             
-        CSV_DAILY_FILENAME = "daily_experiment.csv"
-        CSV_AREA_FILENAME = "area_experiment.csv"
+        def _read_just_column_names(pkz_filepath):
+            pkz_data = load(pkz_filepath)
+            # ret = list(pkz_data.keys())
+            column_names = np.asarray([k for k in pkz_data.keys()])
+            return column_names, pkz_filepath
 
-        self.gridcell_post_processing_folder_path.mkdir(parents=True, exist_ok=True)
+        def _read_pkz(pkz_filepath):
+            return load(pkz_filepath), pkz_filepath
+
+        t0 = time.perf_counter()
+        n_workers = min(max_workers, len(self.pkzs_experiment_filenames))
+        with ThreadPoolExecutor(max_workers=n_workers) as executor:
+            if (return_just_column_names):
+                res = list(executor.map(_read_just_column_names, self.pkzs_experiment_filenames))
+                all_data, pkz_filepaths = zip(*res)
+            else:
+                res = list(executor.map(_read_pkz, self.pkzs_experiment_filenames))
+                all_data, pkz_filepaths = zip(*res)
+        elapsed = time.perf_counter() - t0
+
+        if debug_console:
+            logger.success(f"All {len(self.pkzs_experiment_filenames)} pkzs were read in {elapsed:.4f} seconds")
+        
+        all_data = list(all_data)
+        pkz_filepaths = list(pkz_filepaths)
+
+        return all_data, pkz_filepaths
+
+
+    def generate_daily_csv(self, all_data, debug_console=False):
+        """Write daily_experiment.csv using the already-loaded pkz data."""
+        if debug_console:
+            logger.info("Generating daily CSV...")
+
+        t0 = time.perf_counter()
+
         seen_dates = set()
         daily_header = None
-        area_header = None
         processed = 0
 
-        # Set processed "daily.csv" and "area.csv" filepaths
-        daily_csv_filepath = self.gridcell_post_processing_folder_path / CSV_DAILY_FILENAME
-        area_csv_filepath = self.gridcell_post_processing_folder_path / CSV_AREA_FILENAME
+        with self.csv_daily_path.open("w", newline="", encoding="utf-8",
+                        buffering=1024 * 1024) as daily_file:
+            writer = csv.writer(daily_file)
 
-        # The outputs are generated in the specified folder, overwriting existing files.
-        with daily_csv_filepath.open("w", newline="", encoding="utf-8") as daily_file, \
-            area_csv_filepath.open("w", newline="", encoding="utf-8") as area_file:
-            daily_writer = csv.writer(daily_file)
-            area_writer = csv.writer(area_file)
-
-            for path in self.pkzs_experiment_filenames:
-                data = load(path)
+            for path, data in zip(self.pkzs_experiment_filenames, all_data):
                 if "sind" not in data or "area" not in data:
-                    raise ValueError(f"Missing 'sind' or 'area' in {path.name}")
+                    error_msg = f"Missing 'sind' or 'area' in {path.name}"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
 
                 area = np.asarray(data["area"])
                 if area.ndim != 2:
-                    raise ValueError(f"Expected area to be a 2D array (PLS, days): {path.name}, {area.shape}")
-                n_pls, n_days = area.shape
+                    error_msg = f"Expected area to be 2D (PLS, days): {path.name}, {area.shape}"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
+
+                _, n_days = area.shape
+
                 start_index = int(data["sind"])
-                dates = [self.TIME_ORIGIN + timedelta(days=start_index + i) for i in range(n_days)]
-                selected = [i for i, current_date in enumerate(dates)
-                            if self.START_YEAR <= current_date.year <= self.END_YEAR]
+                dates = [self.TIME_ORIGIN + timedelta(days=start_index + i)
+                        for i in range(n_days)]
+                selected = [i for i, d in enumerate(dates)
+                            if self.START_YEAR <= d.year <= self.END_YEAR]
                 if not selected:
                     continue
 
                 selected_dates = [dates[i] for i in selected]
                 overlap = seen_dates.intersection(selected_dates)
                 if overlap:
-                    raise ValueError(f"Duplicate date {min(overlap)} in {path.name}; check FIRST_SPIN")
+                    error_msg = f"Duplicate date {min(overlap)} in {path.name}; check FIRST_SPIN"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
+
                 seen_dates.update(selected_dates)
 
                 columns = self._get_daily_columns(data, n_days, selected)
-                current_daily_header = ["date", "year", "spin"] + list(columns)
-                current_area_header = ["date"] + [f"pls_{i:04d}" for i in range(n_pls)]
+                current_header = ["date", "year", "spin"] + list(columns)
 
                 if daily_header is None:
-                    daily_header = current_daily_header
-                    area_header = current_area_header
-                    daily_writer.writerow(daily_header)
-                    area_writer.writerow(area_header)
-                elif current_daily_header != daily_header or current_area_header != area_header:
-                    raise ValueError(f"Variable list or number of PLSs changed in {path.name}")
+                    daily_header = current_header
+                    writer.writerow(daily_header)
+                elif current_header != daily_header:
+                    error_msg = f"Variable list changed in {path.name}"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
+
+                columns_lists = {k: v.tolist() for k, v in columns.items()}
 
                 for row, index in enumerate(selected):
-                    current_date = selected_dates[row]
-                    daily_writer.writerow([current_date.isoformat(), current_date.year, path.name]
-                                        + [values[row] for values in columns.values()])
-                    area_writer.writerow([current_date.isoformat()] + area[:, index].tolist())
+                    date_str = selected_dates[row].isoformat()
+                    writer.writerow(
+                        [date_str, selected_dates[row].year, path.name]
+                        + [values[row] for values in columns_lists.values()]
+                    )
 
                 processed += 1
-                # print(f"Reading {path.name} | {selected_dates[0]} to {selected_dates[-1]}...", flush=True)
 
         if processed == 0:
-            # Avoid keeping empty files when the selected date range contains no data.
-            daily_csv_filepath.unlink(missing_ok=True)
-            area_csv_filepath.unlink(missing_ok=True)
-            raise SystemExit("No data found within the requested years")
+            self.csv_daily_path.unlink(missing_ok=True)
+            
+            error_msg = f"No data found within the requested years for gridcell '{self.gridcell_post_processing_folder_path.name}'"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        # Check if CSV was generated
+        self.generated_daily_csv = True if self.csv_daily_path.exists() else False
+        
+        elapsed = time.perf_counter() - t0
 
         if debug_console:
-            end_time = time.perf_counter()
-            print(f"\n{processed} spin files were processed! Processing time = {end_time - start_time:.4f} seconds!")
-            print(f"CSV files were saved in: {self.gridcell_post_processing_folder_path.resolve()}")
+            logger.success(f"Generated daily CSV. It took {elapsed:.4f} seconds", flush=True)
+
+        return processed, elapsed
+
+
+    def generate_area_csv(self, all_data, debug_console=False):
+        """Write area_experiment.csv using the already-loaded pkz data."""
+        if debug_console:
+            logger.info("Generating area CSV...")
+
+        t0 = time.perf_counter()
+
+        seen_dates = set()
+        area_header = None
+        processed = 0
+
+        with self.csv_area_path.open("w", newline="", encoding="utf-8",
+                        buffering=1024 * 1024) as area_file:
+            writer = csv.writer(area_file)
+
+            for path, data in zip(self.pkzs_experiment_filenames, all_data):
+                if "sind" not in data or "area" not in data:
+                    error_msg = f"Missing 'sind' or 'area' in {path.name}"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
+
+                area = np.asarray(data["area"])
+                if area.ndim != 2:
+                    error_msg = f"Expected area to be 2D (PLS, days): {path.name}, {area.shape}"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
+
+                n_pls, n_days = area.shape
+                area_T = area.T  # view (n_days, n_pls); no copy
+
+                start_index = int(data["sind"])
+                dates = [self.TIME_ORIGIN + timedelta(days=start_index + i)
+                        for i in range(n_days)]
+                selected = [i for i, d in enumerate(dates)
+                            if self.START_YEAR <= d.year <= self.END_YEAR]
+                if not selected:
+                    continue
+
+                selected_dates = [dates[i] for i in selected]
+                overlap = seen_dates.intersection(selected_dates)
+                if overlap:
+                    error_msg = f"Duplicate date {min(overlap)} in {path.name}; check FIRST_SPIN"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
+
+                seen_dates.update(selected_dates)
+
+                current_header = ["date"] + [f"pls_{i:04d}" for i in range(n_pls)]
+                if area_header is None:
+                    area_header = current_header
+                    writer.writerow(area_header)
+                elif current_header != area_header:
+                    error_msg = f"Number of PLSs changed in {path.name}"
+                    logger.error(error_msg)
+                    raise ValueError(error_msg)
+
+                for row, index in enumerate(selected):
+                    date_str = selected_dates[row].isoformat()
+                    writer.writerow([date_str, *area_T[index]])
+
+                processed += 1
+
+        if processed == 0:
+            self.csv_area_path.unlink(missing_ok=True)
+            
+            error_msg = f"No data found within the requested years for gridcell '{self.gridcell_post_processing_folder_path.name}'"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        # Check if CSV was generated
+        self.generated_area_csv = True if self.csv_area_path.exists() else False
+
+        elapsed = time.perf_counter() - t0
+
+        if debug_console:
+            logger.success(f"Area CSV was generated. It took {elapsed:.4f} seconds")
+
+        return processed, elapsed
 
 
 class CAETEOutputs:
@@ -290,9 +432,12 @@ class CAETEOutputs:
         self._gridcells_results_folder = "gridcell_results"
         self._state_start_filename = "CAETE_STATE_START.pkz"
         self._state_end_filename = "CAETE_STATE_END.pkz"
-        self._all_csvs_were_generated = False
+        
+        self.ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES = 17887656
+        self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES  = 637657983
+        self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S = 28
 
-        print(f"Using {self.num_workers} CPUs to process.")
+        logger.debug(f"Using {self.num_workers} CPUs to process.")
     
         # Check if output folder is a directory
         if not self.output_folder_path.is_dir():
@@ -307,25 +452,32 @@ class CAETEOutputs:
         # Check if all pkzs columns matches
         self._check_pkzs_columns()
 
-        # In case user are opening outputs again, check if csvs were already generated
-        self._check_if_all_csvs_were_generated()
-
 
     def _check_pkzs_columns(self):
+        logger.info("Checking pkz columns consistency...")
+        
         # Get first gridcell folder column names
         first_gridcell_folder = self.gridcells[0]
         grd_out_folder = gridcell_output_folder(self.output_folder_path / first_gridcell_folder)
         first_gridcell_column_names = np.asarray(grd_out_folder.pkzs_column_names)
 
+        # TODO limit checking pkzs
+        # TODO limit checking pkzs
+        # TODO limit checking pkzs
+        # TODO limit checking pkzs
+        filtered_gridcells = self.gridcells
+        # # Check only 3 pkz files
+        # filtered_gridcells = [self.gridcells[10], self.gridcells[20], self.gridcells[30]]
+        
         # For the other gridcell folders, check if columns names match
-        for gridcell_folder in self.gridcells[1:]:
+        for gridcell_folder in filtered_gridcells:
             grd_out_folder = gridcell_output_folder(self.output_folder_path / gridcell_folder)
             gridcell_column_names = np.asarray(grd_out_folder.pkzs_column_names)
 
             if not np.array_equal(first_gridcell_column_names, gridcell_column_names):
-                raise ValueError(
-                    f"Column names in gridcell '{gridcell_folder}' differ from the first gridcell '{first_gridcell_folder}'"
-                )
+                error_msg = f"Column names in gridcell '{gridcell_folder}' differ from the first gridcell '{first_gridcell_folder}'"
+                logger.error(error_msg)
+                raise ValueError(error_msg)
 
         # At this point, all gridcells pkzs column names are equal! So set self.pkzs_column_names
         # ... with first_gridcell_column_names
@@ -334,39 +486,58 @@ class CAETEOutputs:
         return True
 
 
-    def _check_if_all_csvs_were_generated(self):
+    def check_if_all_csvs_were_generated(self):
+        gridcell_ids_of_generated_daily_csvs = []
+        gridcell_ids_of_generated_area_csvs = []
         for gridcell_folder in self.gridcells:
             grd_output = gridcell_output_folder(self.output_folder_path / gridcell_folder)
-            if not grd_output.csvs_were_generated:
-                return False
+            if grd_output.generated_daily_csv:
+                gridcell_ids_of_generated_daily_csvs.append(gridcell_folder)
+            if grd_output.generated_area_csv:
+                gridcell_ids_of_generated_area_csvs.append(gridcell_folder)
 
-        self._all_csvs_were_generated = True
-        return True
+        logger.info("Generated CSVs:")
+        logger.info(f"  Gridcells count: {len(self.gridcells)}")
+        logger.info(f"  Generated daily CSVs: {len(gridcell_ids_of_generated_daily_csvs)}")
+        if len(gridcell_ids_of_generated_daily_csvs) != len(self.gridcells):
+            diff = list(set(self.gridcells) - set(gridcell_ids_of_generated_daily_csvs))
+            logger.info(f"    Missing daily CSVs gridcells ids: {diff}")
+        logger.info(f"  Generated area CSVs: {len(gridcell_ids_of_generated_area_csvs)}")
+        if len(gridcell_ids_of_generated_area_csvs) != len(self.gridcells):
+            diff = list(set(self.gridcells) - set(gridcell_ids_of_generated_area_csvs))
+            logger.info(f"    Missing area CSVs gridcells ids: {diff}")
 
+
+        # TODO Finish missing ids
+        # TODO Finish missing ids
+        # TODO Finish missing ids
+        
 
     def _check_estimated_time_and_space_with_user(self, estimated_size_bytes, estimated_time_s):
         estimated_size_GB = estimated_size_bytes / (1024**3)
         estimated_time_min = estimated_time_s / 60
 
-        # _get_storage_available_space_in_bytes
+        estimated_time_string = ""
+        if estimated_time_min < 1:
+            estimated_time_string = f"{estimated_time_s:.2f} seconds"
+        else:
+            estimated_time_string = f"{estimated_time_min:.2f} min"
+
         # Check storage available space
-        total, used, disk_available_space = shutil.disk_usage(os.path.abspath(os.sep))
+        total, used, free = shutil.disk_usage(Path(self.output_folder_path).resolve())
         # total_gb     = total     / (1024 ** 3)
         # used_gb      = used      / (1024 ** 3)
-        disk_available_space_GB = disk_available_space / (1024**3)
-        # if print:
-        #     print(f"Unidade analisada: {raiz}")
-        #     print(f"Total: {total_gb:.2f} GB")
-        #     print(f"Usado: {used_gb:.2f} GB")
-        #     print(f"Livre: {available_gb:.2f} GB")
+        free_GB = free / (1024**3)
         
         # Check if estimated total size is greater than available disk space
-        if (estimated_size_bytes > disk_available_space):
-            raise ValueError(f"Total estimated size for all CSV files ({estimated_size_GB:.2f}GB) are greater than the available disk space ({disk_available_space_GB}GB)!")
+        if (estimated_size_bytes > free):
+            error_msg = f"Total estimated size for all CSV files ({estimated_size_GB:.2f}GB) are greater than the available disk space ({free_GB}GB)!"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
 
         # Check if user wants to continue
         while True:
-            i = input(f"Total estimated size is {estimated_size_GB:.2f} GB and the estimated time is {estimated_time_min:.2f} min. Do you want to continue? (y/n): ")
+            i = input(f"Total estimated size is {estimated_size_GB:.2f} GB and the estimated time is {estimated_time_string}. Do you want to continue? (y/n): ")
             if i == 'y':
                 return True
             elif i == 'n':
@@ -375,45 +546,75 @@ class CAETEOutputs:
                 pass
 
 
-    def generate_csvs_for_gridcell_folder(self, gridcell_folder):
-        grd_output = gridcell_output_folder(self.output_folder_path / gridcell_folder)
-        grd_output.generate_csvs()
+    def generate_csvs_for_gridcell_folder(self, gridcell_folder, debug_console=False, generate_daily_csv=True, generate_area_csv=False):
+        """Process one gridcell: read pkz files, then write the requested CSVs."""
+
+        # Check if parameter gridcell_folder is a valid gridcell
+        if not gridcell_folder in self.gridcells:
+            error_msg = f"Gridcell folder {gridcell_folder} does not exist on gridcells list!"
+            logger.error(error_msg)
+            raise FileNotFoundError(error_msg)
+
+        start_time = time.perf_counter()
+
+        if debug_console:
+            if generate_area_csv:
+                logger.info(F"Generating daily and area CSVs for gridcell '{gridcell_folder}'...")
+            else:
+                logger.info(F"Generating daily CSV for gridcell '{gridcell_folder}'...")
+
+        # Instantiate the gridcell handler and ensure the output folder exists
+        grd = gridcell_output_folder(self.output_folder_path / gridcell_folder)
+        grd.gridcell_post_processing_folder_path.mkdir(parents=True, exist_ok=True)
+
+        # Phase 1: load all pkz files in parallel (I/O-bound)
+        all_data, _ = grd.read_pkzs_parallel(debug_console = debug_console)
+
+        # Phase 2: write the requested CSVs.
+        # Both functions raise ValueError if no data falls within the requested years,
+        # so there's no need to check their return values here.
+        if generate_daily_csv:
+            grd.generate_daily_csv(all_data, debug_console = debug_console)
+        if generate_area_csv:
+            grd.generate_area_csv(all_data, debug_console = debug_console)
+
+        elapsed = time.perf_counter() - start_time
+
+        if debug_console:
+            logger.success(f"Total processing time = {elapsed:.4f} seconds! CSV file(s) was(were) saved in: {grd.gridcell_post_processing_folder_path.resolve()}")
 
 
-    def generate_csvs_from_all_gridcells(self):
-        # Compute total estimated size
-        ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES = 17887656
-        ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES  = 637657983
-        ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S = 14.5
-        
+    def generate_csvs_for_all_gridcells(self, debug_console = False, generate_daily_csv=True, generate_area_csv=False):
+
+        if not generate_daily_csv and not generate_area_csv:
+            logger.warning(f"When generating CSV files, at least one of the function parameters 'generate_daily_csv' ({generate_daily_csv}) or 'generate_area_csv' ({generate_area_csv}) must be True!")
+            return False
+
         # Estimated size and time for all gridcells
-        estimated_size_for_all_gridcells_in_bytes = (ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES + ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES) * len(self.gridcells)
-        estimated_time_for_all_gridcells_in_s = ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S * len(self.gridcells)
+        estimated_size_for_all_gridcells_in_bytes = (self.ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES + self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES) * len(self.gridcells)
+        estimated_time_for_all_gridcells_in_s = self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S * len(self.gridcells) / self.num_workers
 
         # Check if user wants to continue
         if not self._check_estimated_time_and_space_with_user(estimated_size_for_all_gridcells_in_bytes, estimated_time_for_all_gridcells_in_s):
             return False
 
-        # Parallel processing for all grids
-        def process_gridcell(gridcell_folder):
-            tqdm.write(f"Processing {gridcell_folder}...")
-            grd_output = gridcell_output_folder(self.output_folder_path / gridcell_folder)
-            grd_output.generate_csvs(debug_console = False)
+        # Process each gridcell
+        
+        # No use of parallel processing here because it is being used inside each
+        # ... gridcell call when reading pkzs files. Otherwise we would have I/O saturation.
+        
+        start_time = time.perf_counter()
 
-        with ThreadPoolExecutor(max_workers = self.num_workers) as executor:
-            futuros = {executor.submit(process_gridcell, gc): gc for gc in self.gridcells}
-            with tqdm(total=len(self.gridcells), desc="Gridcells CSVs", unit="files") as pbar:
-                for futuro in as_completed(futuros):
-                    gc = futuros[futuro]
-                    try:
-                        res = futuro.result()
-                    except Exception as e:
-                        tqdm.write(f"ERRO no gridcell {gc.gridcell_id}: {e}")
-                    pbar.update(1)
+        logger.info("Generating gridcells CSVs...")
+        for gridcell_folder in self.gridcells:
+            self.generate_csvs_for_gridcell_folder(gridcell_folder, debug_console = debug_console, generate_daily_csv = generate_daily_csv, generate_area_csv = generate_area_csv)
 
         # After creating all csvs, check if they were generated
-        self._check_if_all_csvs_were_generated()
+        self.check_if_all_csvs_were_generated()
 
+        elapsed = time.perf_counter() - start_time
+        logger.success(f"Total processing time = {elapsed:.4f} seconds!")
+        
 
     def generate_netcdfs_from_all_gridcells(self, vars = ["npp", "gpp"]):
         proj = "WGS84"
@@ -431,16 +632,25 @@ class CAETEOutputs:
         # Precisa dos csvs? Ou Lê diretamente dos pkzsz filtrando variáveis????
         
 
+# -------------------
+#       Main
+# -------------------
 
 if __name__ == "__main__":
     out = CAETEOutputs("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws")
+    # out = CAETEOutputs("/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500")
 
-    print(out.gridcells)
-    print(out.output_folder_path)
-    print(out.pkzs_column_names)
+    # logger.info(out.gridcells)
+    # logger.info(out.output_folder_path)ting daily CSV for gr
+    # logger.info(out.pkzs_column_names)
 
-    # out.generate_csvs_for_gridcell_folder("gridcell186-239")
+    # out.generate_csvs_for_gridcell_folder("gridcell186-239", debug_console = True)
 
-    # out.generate_csvs_from_all_gridcells()
+    out.generate_csvs_for_all_gridcells(generate_daily_csv = False, debug_console = True)
 
-    a = 1
+    # logger.debug("Mensagem de debug")
+    # logger.info("Mensagem informativa")
+    # logger.success("Operação concluída com sucesso")   # nível extra do Loguru
+    # logger.warning("Atenção")
+    # logger.error("Algo deu errado")
+    # logger.critical("Falha crítica")
