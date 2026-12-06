@@ -1,102 +1,28 @@
-
-# - gridcell_results:
-#     - 127_230
-#         - spin01.pkz
-#         - spin10.pkz
-#         - spin36.pkz
-#         - run_1990.pkz
-#         - run_1991.pkz
-#         - run_2015.pkz
-#         - run_2016.pkz
-#     - 128_232
-#         - spin01.pkz
-#         - spin10.pkz
-#         - spin35.pkz
-#         - run_1990.pkz
-#         - run_1991.pkz
-#         - run_2015.pkz
-#         - run_2016.pkz
-# - spinup_start_state.pkz
-# - spinup_end_state.pkz
-# - pls_attrs_1000.csv
-# - logfile.txt
-
-# - post_processing:
-#     - spinup_start_state.csv
-#     - spinup_end_state.csv
-#     - gridcells_csvs:
-#         - 128_232:
-#             - daily_experiment.csv
-#             - daily_spinup.csv
-#         - 127_230:
-#             - daily_experiment.csv
-#             - daily_spinup.csv
-#     - nc_outputs (cada nc tem dimensões x,y,time)
-#         - evapt.nc
-#         - npp.nc
-#         - gpp.nc
-
-# Quando rodar caete, salvar informações da rodada além do log....
-
-
-
-
-from __future__ import annotations
-
+# Standard library
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
+from pathlib import Path
+import random
 import re
 import shutil
-import time
-from datetime import date, timedelta
-from pathlib import Path
-
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import numpy as np
-from joblib import load
-
-import pandas as pd
-from tqdm import tqdm
 import sys
-from loguru import logger
-
-
-import xarray as xr
-
-# import caete
-# import caete_module
-
-import csv
-
+import time
 from typing import Callable, Optional
 
-# xarray
-# netCDF4
-# cftime
-# ....
-
-
-import rioxarray
-
-import re
+# Third-party (direct usage)
+from joblib import load
+from loguru import logger
 import numpy as np
 import pandas as pd
-import xarray as xr
-from pathlib import Path
 from tqdm import tqdm
+import xarray as xr
 
-import random
-
-import matplotlib.pyplot as plt
-
-import argparse
-
-
-
-
-
-# -------------------
-#     Setup Log
-# -------------------
+# Third-party (required at runtime by pandas/xarray...)
+import rioxarray
+import cftime
+import netCDF4
+import pyarrow
 
 
 # -------------------
@@ -257,7 +183,6 @@ class pkz():
 
         return df
 
-
     def read_area_df(self):
         pkz_data = self.data
 
@@ -309,9 +234,6 @@ class pkz():
         return df
 
 
-
-
-
 class CAETEOutputs:
 
     def __init__(self,
@@ -333,6 +255,9 @@ class CAETEOutputs:
             "netcdf_files"
         self.post_processing_parquet_dfs_folder_path = self.post_processing_folder_path / \
             "gridcells_dfs_parquet_files"
+
+        # Check if required packages are installed
+        self._check_dependencies()
 
         # Setup logger
         LOGFILE_NAME = self.post_processing_folder_path / "CAETEOutputs.log"
@@ -973,11 +898,7 @@ def main() -> None:
     )
 
     args = parser.parse_args()
-    # output = CAETEOutputs(args.out_path)
-    
-
-    output = CAETEOutputs(args.out_path, startup_checking=False)
-
+    output = CAETEOutputs(args.out_path)
 
     # Execute option
     if args.command == "csv":
@@ -988,47 +909,17 @@ def main() -> None:
 
 
 
-
-
 if __name__ == "__main__":
     main()
 
-    # /home/luanabeckerdaluz/miniconda3/bin/python /home/luanabeckerdaluz/git/CAETE/src/analyze_outputs/output_class.py --out_path /home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws netcdf --vars npp photo
+    # python src/analyze_outputs/output_class.py --out_path /home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws netcdf --vars npp photo
 
-    # /home/luanabeckerdaluz/miniconda3/bin/python /home/luanabeckerdaluz/git/CAETE/src/analyze_outputs/output_class.py --out_path /home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws csv --gridcells gridcell176-218 gridcell177-220 --csv_type daily_experiment
-
-
+    # python src/analyze_outputs/output_class.py --out_path /home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws csv --gridcells gridcell176-218 gridcell177-220 --csv_type daily_experiment
 
 
-    # ---------------------------------
-    # pkz
-    # ---------------------------------
-
-    # p = pkz("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws/gridcell177-218/spin36.pkz")
-    
-    # print(p.column_names)
-    # print(p.column_names_daily)
-    # print(p.n_days)
-
-    # df = p.read_daily_df(column_names_to_read = ["sorbed_p", "npp", "cfroot"])
-    # print(df.head())
-    # print(df.tail())
-
-    # df = p.read_area_df()
-    # print(df.head())
-    # print(df.tail())
-    
-
-
-    # ---------------------------------
-    # CAETE Outputs
-    # ---------------------------------
-
-    # out_path = "/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws"
-    # out_path = "/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500"
-    
-    # o = CAETEOutputs(output_folder_path = out_path, startup_checking = False)
-
+    # from output_class import CAETEOutputs
+    # o = CAETEOutputs("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws")
+    # # o = CAETEOutputs("/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500")
     # print(o.npls)
     # print(o.pkzs_column_names)
     # print(o.pkzs_column_names_daily)
@@ -1036,7 +927,6 @@ if __name__ == "__main__":
     # print(o.output_folder_path)
     # print(o.post_processing_folder_path)
     # print(o.post_processing_nc_files_folder_path)
-
     # o.generate_csv_for_N_gridcells(
     #     # gridcells_ids = o.gridcells,
     #     # gridcells_ids = ["gridcell176-218", "gridcell176-219"],
@@ -1045,43 +935,19 @@ if __name__ == "__main__":
     #     # csv_type = "daily_spinup"
     #     csv_type = "area_experiment"
     # )
-
     # o.generate_netcdf_for_N_variables(
     #     variables = ['npp', 'photo', 'emaxm']
     # )
 
 
-
-
-
-
-    # # ---------------------------------
-    # # mask
-    # # ---------------------------------
-
-    # mask = np.load("/home/luanabeckerdaluz/git/CAETE/input/mask/mask_BIOMA.npy")
-    # # mask = np.load("/home/luanabeckerdaluz/git/CAETE/input/mask/mask_raisg-360-720.npy")
-    # mask = ~mask
-    # # print(mask.shape)        # ex: (61, 71), (360, 720), etc.
-    # # print(mask.dtype)        # bool, uint8, float?
-    # # print(np.unique(mask))   # valores presentes (0/1? True/False?)
-
-    # y, x = 186, 249
-    # print(mask[y, x])   # deve ser True
-    # print(mask[0, 0])   # deve ser True
-
-
-
-
-    # # ---------------------------------
-    # # Logger
-    # # ---------------------------------
-
-    # logger.debug("Mensagem de debug")
-    # logger.info("Mensagem informativa")
-    # logger.success("Operação concluída com sucesso")   # nível extra do Loguru
-    # logger.warning("Atenção")
-    # logger.error("Algo deu errado")
-    # logger.critical("Falha crítica")
-
-
+    # p = pkz("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws/gridcell177-218/spin36.pkz")
+    # print(p.column_names)
+    # print(p.column_names_daily)
+    # print(p.n_days)
+    # df = p.read_daily_df(column_names_to_read = ["sorbed_p", "npp", "cfroot"])
+    # print(df.head())
+    # print(df.tail())
+    # df = p.read_area_df()
+    # print(df.head())
+    # print(df.tail())
+    
