@@ -65,6 +65,8 @@ import xarray as xr
 # import caete
 # import caete_module
 
+import csv
+
 from typing import Callable, Optional
 
 # xarray
@@ -100,7 +102,7 @@ LOGFILE_NAME = "meu_log.log"
 
 LOG_FORMAT = (
     "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
-    "<cyan>{function}</cyan> - "
+    # "<cyan>{function}</cyan> - "
     "<level>{message}</level>"
 )
 
@@ -137,20 +139,64 @@ def _parallel_executor(X: list,
             res = list(executor.map(func, X))
     return res
 
+@staticmethod
+def _list_all_pkz_files_from_gridcell(gridcell_folderpath: Path):
+    
+    """Function to list all pkz files from a gridcell folder."""
+
+    # List all pkz files from a gridcell folder
+    SPIN_FILENAME_RE = re.compile(r"spin(\d+)\.pkz$")
+    files = []
+    for path in gridcell_folderpath.iterdir():
+        match = SPIN_FILENAME_RE.fullmatch(path.name)
+        if match:
+            files.append((int(match.group(1)), path))
+    files = [path for _, path in sorted(files)]
+
+    return files
+
+@staticmethod
+def _list_experiment_or_spinup_pkz_files_from_gridcell(gridcell_folderpath: Path,
+                                                       first_pkz_id__experiment: int = 36,
+                                                       spinup_or_experiment: str = "experiment"):
+    
+    """Function to list experiment pkzs or spinup pkzs filepaths."""
+    
+    # Check spinup_or_experiment parameter
+    if spinup_or_experiment not in ["spinup", "experiment"]:
+        error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
+        logger.error(error_msg)
+        raise ValueError(error_msg)
+
+    # List all pkz files from a gridcell folder
+    all_pkz_files = _list_all_pkz_files_from_gridcell(gridcell_folderpath)
+    
+    # Separate pkz files into experiment and spinup
+    pkzs_experiment_filenames = []
+    pkzs_spinup_filenames = []
+    for f in all_pkz_files:
+        m = re.search(r'spin(\d+)\.pkz', f.name)
+        if m and int(m.group(1)) >= first_pkz_id__experiment:
+            pkzs_experiment_filenames.append(f)
+        else:
+            pkzs_spinup_filenames.append(f)
+
+    # Return experiment or spinup pkz filepaths
+    if spinup_or_experiment == "experiment":
+        return pkzs_experiment_filenames
+    else:
+        return pkzs_spinup_filenames
 
 # -------------------
 #      Classes
 # -------------------
 
 class pkz():
-    def __init__(self, pkz_filepath: str):
+    def __init__(self, pkz_filepath: str, read_npls: bool = False):
         self.pkz_filepath = Path(pkz_filepath)
 
         self.DATE_ORIGIN = "1860-01-01"
          
-        # Change these values if your run has a different spinup or time range.
-        self.FIRST_PKZ_ID_EXPERIMENT = 36
-
         # Read pkz data
         self.data = load(self.pkz_filepath)
         if "sind" not in self.data or "area" not in self.data:
@@ -172,13 +218,14 @@ class pkz():
             and hasattr(v, "__len__") and len(v) == self.n_days
         ]
 
-        # # Get number of PLSs
-        # area = np.asarray(self.data["area"])
-        # if area.ndim != 2:
-        #     error_msg = f"Expected area to be 2D (PLS, days): {self.pkz_filepath}, {area.shape}"
-        #     logger.error(error_msg)
-        #     raise ValueError(error_msg)
-        # self.npls, self.n_days = area.shape
+        if read_npls:
+            # Get number of PLSs
+            area = np.asarray(self.data["area"])
+            if area.ndim != 2:
+                error_msg = f"Expected area to be 2D (PLS, days): {self.pkz_filepath}, {area.shape}"
+                logger.error(error_msg)
+                raise ValueError(error_msg)
+            self.npls, _ = area.shape
 
     def read_as_df(self, column_names_to_read: Optional[list] = None):
         pkz_data = self.data
@@ -229,370 +276,34 @@ class pkz():
         return df
     
 
-    
-class gridcell_output_folder:
-    def __init__(self,
-                 folder_path: str,
-                 check_pkzs_columns: bool = True,
-                 validate_gridcell_folder: bool = True,
-                 show_progress_bar: bool = True):
-
-        self.FIRST_PKZ_ID_EXPERIMENT = 36
-
-        self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL = 73
-        
-        self.gridcell_folder_path = Path(folder_path).resolve()
-        self.gridcell_id = os.path.basename(self.gridcell_folder_path)
-        # Post processing folder is located at output folder (which is parent
-        # ...from gridcell_folder_path)
-        self.gridcell_post_processing_folder_path = \
-            self.gridcell_folder_path.parent / \
-            "post_processing" / \
-            self.gridcell_id
-
-        self.pkzs_column_names = []
-        self.csvs_were_generated = False
-        self.pkzs_filepaths = []
-        self.pkzs_spinup_filenames = []
-        self.pkzs_experiment_filenames = []
-
-        # Daily CSVs filepaths
-        self.csv_daily_experiment_path = self.gridcell_post_processing_folder_path / "daily_experiment.csv"
-        self.csv_daily_spinup_path = self.gridcell_post_processing_folder_path / "daily_spinup.csv"
-
-        # Daily CSVs flags
-        self.generated_daily_experiment_csv = True if self.csv_daily_experiment_path.exists() else False
-        self.generated_daily_spinup_csv = True if self.csv_daily_spinup_path.exists() else False
-
-        # Area CSVs filepaths and flags
-        # self.csv_area_path = self.gridcell_post_processing_folder_path / "area_experiment.csv"
-        # self.generated_area_csv = True if self.csv_area_path.exists() else False
-
-        
-        # TODO FIX AREA
-        
-
-        # Check if gridcell folder is a directory
-        if not self.gridcell_folder_path.is_dir():
-            raise SystemExit(f"Directory does not exist: {self.gridcell_folder_path}")
-
-        # Get all pkz filepaths
-        self.pkzs_filepaths = self._list_all_pkz_files()
-
-        # Separate pkzs into spinup and experiment
-        self._separate_pkzs_filenames_into_spin_and_experiment()
-
-        if check_pkzs_columns:
-            # Check if all pkz columns are equal
-            self._validate_pkzs_column_names(show_progress_bar = show_progress_bar)
-
-        if validate_gridcell_folder:
-            # Validate folder structure
-            self._validate_gridcell_folder()
-
-   
-    def _update_if_csvs_were_generated(self):
-        # Daily CSVs flags
-        self.generated_daily_experiment_csv = True if self.csv_daily_experiment_path.exists() else False
-        self.generated_daily_spinup_csv = True if self.csv_daily_spinup_path.exists() else False
-
-        # Area CSVs filepaths and flags
-        # self.csv_area_path = self.gridcell_post_processing_folder_path / "area_experiment.csv"
-        # self.generated_area_csv = True if self.csv_area_path.exists() else False
-    
-        
-    def _list_all_pkz_files(self):
-        """Function to get all 'spin....pkz' filepaths."""
-
-        SPIN_FILENAME_RE = re.compile(r"spin(\d+)\.pkz$")
-
-        files = []
-        for path in self.gridcell_folder_path.iterdir():
-            match = SPIN_FILENAME_RE.fullmatch(path.name)
-            if match:
-                files.append((int(match.group(1)), path))
-        files = [path for _, path in sorted(files)]
-
-        return files
-
-
-    def _separate_pkzs_filenames_into_spin_and_experiment(self):
-        for f in self.pkzs_filepaths:
-            m = re.search(r'spin(\d+)\.pkz', f.name)
-            if m and int(m.group(1)) >= self.FIRST_PKZ_ID_EXPERIMENT:
-                self.pkzs_experiment_filenames.append(f)
-            else:
-                self.pkzs_spinup_filenames.append(f)
-
-
-    def _validate_gridcell_folder(self):
-
-        # Check if folder contains N pkzs
-        all_pkz_files = self._list_all_pkz_files()
-
-        if len(all_pkz_files) != self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL:
-            error_msg = f"Invalid gridcell folder '{self.gridcell_id}'! This folder should contain {self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL} pkz files but it contains {len(all_pkz_files)}"
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-
-        return True
-
-
-    def _validate_pkzs_column_names(self,
-                                    debug_console: Optional[bool] = False,
-                                    show_progress_bar: bool = True):
-
-        """Get column names from all pkz files and check integrity."""
-
-        if debug_console:
-            logger.info(f"{self.gridcell_id}: Validating pkzs column names...")
-
-        #
-        # Get column names from pkzs in parallel
-        #
-
-        # Check only first pkz, last and a random other pkz
-        filtered_pkzs_experiment_filenames = [
-            self.pkzs_experiment_filenames[0],
-            self.pkzs_experiment_filenames[-1],
-            random.choice(self.pkzs_experiment_filenames[1:-1])
-        ]
-
-        def _read_pkz_column_names(f):
-            column_names = pkz(f).column_names
-            return {f.name: column_names}
-
-        t0 = time.perf_counter()
-        
-        # Read all pkzs column names
-        column_names_for_each_pkz = _parallel_executor(
-            X = filtered_pkzs_experiment_filenames,
-            func = _read_pkz_column_names,
-            show_progress_bar = show_progress_bar
-        )
-
-        #
-        # Check if all column names are equal
-        #
-
-        # Get column names of first pkz file
-        (first_pkz_filename, first_pkz_column_names), = column_names_for_each_pkz[0].items()
-
-        # Check if column names match
-        for d in column_names_for_each_pkz[1:]:
-            (pkz_filename, column_names), = d.items()
-            if not np.array_equal(first_pkz_column_names, column_names):
-                error_msg = f"Column names in file '{pkz_filename}' differ from the first pk file '{first_pkz_filename}'"
-                logger.error(error_msg)
-                raise ValueError(error_msg)
-
-        if debug_console:
-            elapsed = time.perf_counter() - t0
-            logger.success(f"pkz column names were checked for gridcell {self.gridcell_id} in {elapsed:.4f} seconds")
-
-        # At this point, all pkz column names are equal! So set self.pkzs_column_names
-        # ... with first_pkz_column_names
-        self.pkzs_column_names = first_pkz_column_names
-
-
-    def generate_daily_df_for_gridcell(self,
-                                       spinup_or_experiment: str = "experiment",
-                                       debug_console: Optional[bool] = False,
-                                       column_names_to_read: Optional[list] = None,
-                                       show_progress_bar: bool = True):
-        
-        #
-        # Check if dataframe will be generated for spinup pkz files or for
-        # ... experiment pkz files
-        #
-        if spinup_or_experiment not in ["spinup", "experiment"]:
-            error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-
-        pkzs_filepaths_to_process = self.pkzs_experiment_filenames
-        if spinup_or_experiment == "spinup":
-            pkzs_filepaths_to_process = self.pkzs_spinup_filenames
-
-        #
-        # processing
-        #
-
-        if debug_console:
-            logger.info(f"Merging pkzs daily dataframes for {spinup_or_experiment}...")
-
-        t0 = time.perf_counter()        
-
-        # Read all pkzs daily dataframes
-        dfs = _parallel_executor(
-            X = pkzs_filepaths_to_process,
-            func = lambda f: pkz(f).read_as_df(column_names_to_read = column_names_to_read),
-            show_progress_bar = show_progress_bar
-        )
-
-        # Concat dataframes and sort index (date)
-        df_all = pd.concat(dfs)
-        
-        # Sort by "pkz_filepath" and "date
-        df_all = df_all.reset_index()
-        df_all = df_all.sort_values(["pkz_filename", "date"]).set_index("date")
-
-        if debug_console:
-            elapsed = time.perf_counter() - t0
-            logger.success(f"It took {elapsed:.4f} seconds to merge all pkzs daily dataframes")
-
-        return df_all
-
-
-    
-    def generate_daily_csv(self,
-                           spinup_or_experiment: str = "experiment",
-                           debug_console: Optional[bool] = False,
-                           column_names_to_read: Optional[list] = None):
-
-        """Write daily CSV (experiment or spinup)."""
-
-        #
-        # Check if dataframe will be generated for spinup pkz files or for
-        # ... experiment pkz files
-        #
-        if spinup_or_experiment not in ["spinup", "experiment"]:
-            error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-
-        # Set csv filepath
-        csv_filepath_to_save = self.csv_daily_experiment_path
-        if spinup_or_experiment == "spinup":
-            csv_filepath_to_save = self.csv_daily_spinup_path
-
-        if debug_console:
-            logger.info("Generating daily CSV...")
-
-        t0 = time.perf_counter()
-
-        # Merge daily pkzs dataframes and save CSV
-        df_all = self.generate_daily_df_for_gridcell(
-            column_names_to_read = column_names_to_read,
-            spinup_or_experiment = spinup_or_experiment
-        )
-        df_all.to_csv(csv_filepath_to_save, index=True, encoding="utf-8")
-
-        # Check if CSV was generated
-        if not csv_filepath_to_save.exists():
-            error_msg = f"CSV {csv_filepath_to_save} was not generated!"
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-
-        # Update flags when CSVs were generated
-        self._update_if_csvs_were_generated()
-
-        if debug_console:
-            elapsed = time.perf_counter() - t0
-            logger.success(f"Generated daily CSV. It took {elapsed:.4f} seconds", flush=True)
-
-
-    def REVER_generate_area_csv(self,
-                          all_data: list,
-                          debug_console: Optional[bool] = False):
-
-        """Write area_experiment.csv using the already-loaded pkz data."""
-        if debug_console:
-            logger.info("Generating area CSV...")
-
-        t0 = time.perf_counter()
-
-        seen_dates = set()
-        area_header = None
-        processed = 0
-
-        with self.csv_area_path.open("w", newline="", encoding="utf-8",
-                        buffering=1024 * 1024) as area_file:
-            writer = csv.writer(area_file)
-
-            for path, data in zip(self.pkzs_experiment_filenames, all_data):
-                if "sind" not in data or "area" not in data:
-                    error_msg = f"Missing 'sind' or 'area' in {path.name}"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
-
-                area = np.asarray(data["area"])
-                if area.ndim != 2:
-                    error_msg = f"Expected area to be 2D (PLS, days): {path.name}, {area.shape}"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
-
-                n_pls, n_days = area.shape
-                area_T = area.T  # view (n_days, n_pls); no copy
-
-                start_index = int(data["sind"])
-                dates = [self.TIORI date(1860, 1, 1) + timedelta(days=start_index + i)
-                        for i in range(n_days)]
-                selected = [i for i, d in enumerate(dates)
-                            if STartYEAR__1979  <= d.year <= 2016]
-                              
-                if not selected:
-                    continue
-
-                selected_dates = [dates[i] for i in selected]
-                overlap = seen_dates.intersection(selected_dates)
-                if overlap:
-                    error_msg = f"Duplicate date {min(overlap)} in {path.name};"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
-
-                seen_dates.update(selected_dates)
-
-                current_header = ["date"] + [f"pls_{i:04d}" for i in range(n_pls)]
-                if area_header is None:
-                    area_header = current_header
-                    writer.writerow(area_header)
-                elif current_header != area_header:
-                    error_msg = f"Number of PLSs changed in {path.name}"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
-
-                for row, index in enumerate(selected):
-                    date_str = selected_dates[row].isoformat()
-                    writer.writerow([date_str, *area_T[index]])
-
-                processed += 1
-
-        if processed == 0:
-            self.csv_area_path.unlink(missing_ok=True)
-            
-            error_msg = f"No data found within the requested years for gridcell '{self.gridcell_post_processing_folder_path.name}'"
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-
-        # Check if CSV was generated
-        self.generated_area_csv = True if self.csv_area_path.exists() else False
-
-        if debug_console:
-            elapsed = time.perf_counter() - t0
-            logger.success(f"Area CSV was generated. It took {elapsed:.4f} seconds")
-
-        return True
-
 
 class CAETEOutputs:
 
     def __init__(self,
                  output_folder_path,
-                 check_pkzs_columns: bool = True,
-                 validate_gridcell_folder: str = True):
+                 startup_checking: bool = True):
+        
         self.gridcells = None
         # self.npls = None
         # self.input_arguments = None
         self.output_folder_path = Path(output_folder_path).resolve()
-        self.pkzs_column_names = None
+        
+        self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL = 73
+        self.FIRST_PKZ_ID_EXPERIMENT = 36
+
+        self.CSV_DAILY_EXPERIMENT_FILENAME = "daily_experiment.csv"
+        self.CSV_DAILY_SPINUP_FILENAME = "daily_spinup.csv"
+        self.CSV_AREA_EXPERIMENT_FILENAME = "area_experiment.csv"
 
         # Post processing folder
         self.post_processing_folder_path = self.output_folder_path / "post_processing"
+        self.post_processing_gridcells_folder_path = self.post_processing_folder_path / \
+            "gridcells"
         self.post_processing_nc_files_folder_path = self.post_processing_folder_path / \
             "netcdf_files"
         self.post_processing_parquet_dfs_folder_path = self.post_processing_folder_path / \
             "gridcells_dfs_parquet_files"
+
 
         # Create post processing folders
         self.post_processing_folder_path.mkdir(parents=True, exist_ok=True)
@@ -616,93 +327,124 @@ class CAETEOutputs:
             if os.path.isdir(os.path.join(self.output_folder_path, p)) and p.startswith("gridcell")
         ]
 
-        if check_pkzs_columns:
-            # Check if all pkzs columns matches
-            self._check_pkzs_columns()
-
-        if validate_gridcell_folder:
-            # Check if output folder structure is valid and also all gridcells
-            self._validate_folder_structure()
-
-
-    def _check_pkzs_columns(self):
-        logger.info("Checking pkz columns consistency...")
         
-        # Get first gridcell folder column names
-        first_gridcell_folder = self.gridcells[0]
-        grd_out_folder = gridcell_output_folder(
-            folder_path = self.output_folder_path / first_gridcell_folder,
-            show_progress_bar = False
+        if startup_checking:
+            # Validate each gridcell folder
+            self._validate_gridcell_folders()
+
+            # Check if all pkzs columns matches
+            self._validate_pkzs_column_names()
+
+        
+        # From first pkz file, get:
+        #   1) Number of PLSs
+        #   2) Number of days for experiment simulation
+        #   3) All column names for pkz files
+        #   4) Only daily columns from pkz (ignore 'area', 'stime', etc)
+        
+        first_pkz = sorted((self.output_folder_path / self.gridcells[0]).glob("*.pkz"))[0]
+        p = pkz(pkz_filepath = first_pkz, read_npls = True)
+        self.npls = p.npls
+        self.pkzs_column_names = p.column_names
+        self.pkzs_column_names_daily = p.column_names_daily
+
+
+    # ======================================================
+    # Class startup checking
+    # ======================================================
+
+    def _validate_gridcell_folders(self):
+        
+        logger.info("Validating gridcell folders")
+
+        # For each gridcell folders, check number of pkzs
+        invalid_gridcell_folders = []
+        for gridcell_id in tqdm(self.gridcells, unit="gridcell"):
+            
+            gridcell_folderpath = self.output_folder_path / gridcell_id
+            
+            # Check if gridcell folder is a directory
+            if not gridcell_folderpath.is_dir():
+                raise SystemExit(f"Directory does not exist: {gridcell_folderpath}")
+
+            # Check if folder contains N pkzs
+            all_pkz_files = _list_all_pkz_files_from_gridcell(gridcell_folderpath)
+
+            if len(all_pkz_files) != self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL:
+                invalid_gridcell_folders.append(gridcell_id)
+                
+                error_msg = f"Invalid gridcell folder '{gridcell_id}'! This folder should contain {self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL} pkz files but it contains {len(all_pkz_files)}"
+                logger.error(error_msg)
+
+        if len(invalid_gridcell_folders) > 0:
+            error_msg = f"Invalid gridcell folders: '{invalid_gridcell_folders}'! This folders contains less than {self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL} pkz files"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        return True
+ 
+    def _validate_pkzs_column_names(self,
+                                    debug_console: Optional[bool] = False):
+
+        """Get column names from all pkz files and check integrity."""
+
+        logger.info("Validating pkz columns consistency...")
+
+        # Get the complete list of all pkzs files to check column names
+        # 3 pkzs from each gridcell will be checked later in parallel
+
+        pkzs_filepaths_to_check = []
+        for gridcell_id in self.gridcells:
+            gridcell_folderpath = self.output_folder_path / gridcell_id
+            
+            # Get all pkz files from gridcell
+            all_pkzs_from_gridcell = _list_all_pkz_files_from_gridcell(gridcell_folderpath)
+
+            # Select only 3 pkzs for this gfridcell to check later
+            pkzs_filepaths_to_check.append(all_pkzs_from_gridcell[0])
+            pkzs_filepaths_to_check.append(all_pkzs_from_gridcell[-1])
+            pkzs_filepaths_to_check.append(random.choice(all_pkzs_from_gridcell[1:-1]))
+
+        #
+        # Read column names for all (len(self.gridcells) * 3) pkz files
+        #
+        def _read_pkz_column_names(f):
+            column_names = pkz(f).column_names
+            return {f.name: np.asarray(column_names)}
+
+        # Read all pkzs column names
+        t0 = time.perf_counter()
+        column_names_for_all_pkzs = _parallel_executor(
+            X = pkzs_filepaths_to_check,
+            func = _read_pkz_column_names,
+            show_progress_bar = False,
+            # desc = "Checking pkzs column names",
+            unit = "pkz"
         )
-        first_gridcell_column_names = np.asarray(grd_out_folder.pkzs_column_names)
 
-        # For the other gridcell folders, check if columns names match
-        for gridcell_folder in tqdm(self.gridcells, desc=f"Checking pkzs", unit="gridcell"):
-            grd_out_folder = gridcell_output_folder(
-                folder_path = self.output_folder_path / gridcell_folder,
-                show_progress_bar = False
-            )
-            gridcell_column_names = np.asarray(grd_out_folder.pkzs_column_names)
+        #
+        # For each list of column names, check if they are equal
+        #
+        
+        # Get column names of first pkz file
+        (first_pkz_filename, first_pkz_column_names), = column_names_for_all_pkzs[0].items()
 
-            if not np.array_equal(first_gridcell_column_names, gridcell_column_names):
-                error_msg = f"Column names in gridcell '{gridcell_folder}' differ from the first gridcell '{first_gridcell_folder}'"
+        # Check if column names match
+        for d in tqdm(column_names_for_all_pkzs[1:], unit="pkz"):
+            (pkz_filename, column_names), = d.items()
+            if not np.array_equal(first_pkz_column_names, column_names):
+                error_msg = f"Column names in pkz file '{pkz_filename}' differ from the first pkz file '{first_pkz_filename}'"
                 logger.error(error_msg)
                 raise ValueError(error_msg)
 
-        # At this point, all gridcells pkzs column names are equal! So set self.pkzs_column_names
-        # ... with first_gridcell_column_names
-        self.pkzs_column_names = first_gridcell_column_names
-        
-        return True
+        if debug_console:
+            elapsed = time.perf_counter() - t0
+            logger.success(f"pkz column names were checked for all gridcells in {elapsed:.4f} seconds")
 
     
-    def _validate_folder_structure(self):
-
-        logger.info("Checking if output folder structure is valid...")
-        
-        # TODO Tem que ter pls table
-        
-        # TODO Tem que ter state start
-        
-        # TODO Tem que ter state end
-        
-        # For each gridcell folders, check folder structure
-        for gridcell_folder in tqdm(self.gridcells, desc=f"Checking folders", unit="gridcell"):
-            grd = gridcell_output_folder(
-                folder_path = self.output_folder_path / gridcell_folder,
-                validate_gridcell_folder = True,
-                check_pkzs_columns = False
-            )
-        
-        return True
-        
-
-    def REVER_check_if_all_csvs_were_generated(self):
-        gridcell_ids_of_generated_daily_csvs = []
-        gridcell_ids_of_generated_area_csvs = []
-        for gridcell_folder in self.gridcells:
-            grd_output = gridcell_output_folder(self.output_folder_path / gridcell_folder)
-            if grd_output.generated_daily_csv:
-                gridcell_ids_of_generated_daily_csvs.append(gridcell_folder)
-            if grd_output.generated_area_csv:
-                gridcell_ids_of_generated_area_csvs.append(gridcell_folder)
-
-        logger.info("Generated CSVs:")
-        logger.info(f"  Gridcells count: {len(self.gridcells)}")
-        logger.info(f"  Generated daily CSVs: {len(gridcell_ids_of_generated_daily_csvs)}")
-        if len(gridcell_ids_of_generated_daily_csvs) != len(self.gridcells):
-            diff = list(set(self.gridcells) - set(gridcell_ids_of_generated_daily_csvs))
-            logger.info(f"    Missing daily CSVs gridcells ids: {diff}")
-        logger.info(f"  Generated area CSVs: {len(gridcell_ids_of_generated_area_csvs)}")
-        if len(gridcell_ids_of_generated_area_csvs) != len(self.gridcells):
-            diff = list(set(self.gridcells) - set(gridcell_ids_of_generated_area_csvs))
-            logger.info(f"    Missing area CSVs gridcells ids: {diff}")
-
-
-        # TODO Finish missing ids
-        # TODO Finish missing ids
-        # TODO Finish missing ids
-        
+    # ======================================================
+    # Class utils functions
+    # ======================================================
 
     def _check_estimated_time_and_space_with_user(self,
                                                   estimated_size_bytes: int,
@@ -738,97 +480,301 @@ class CAETEOutputs:
             else:
                 pass
 
+
+    # ======================================================
+    # Creates or read parquet files (gridcell daily df)
+    # ======================================================
     
-    def REVER_generate_csvs_for_gridcell_folder(self,
-                                          gridcell_folder: str,
-                                          debug_console: Optional[bool] = False,
-                                          generate_daily_csv: Optional[bool] = True,
-                                          generate_area_csv: Optional[bool] = False,
-                                          output_vars: list = ["npp"]):
-
-        """Process one gridcell: read pkz files, then write the requested CSVs."""
-
-        # Check if parameter gridcell_folder is a valid gridcell
-        if not gridcell_folder in self.gridcells:
-            error_msg = f"Gridcell folder {gridcell_folder} does not exist on gridcells list!"
+    def _get_daily_df_parquet_or_generate_for_gridcell(
+            self,
+            gridcell_id: str,
+            silent: bool = False,
+            spinup_or_experiment: str = "experiment",
+            debug_console: Optional[bool] = False,
+            show_progress_bar: bool = True):
+        
+        # Check spinup_or_experiment parameter
+        if spinup_or_experiment not in ["spinup", "experiment"]:
+            error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
             logger.error(error_msg)
-            raise FileNotFoundError(error_msg)
+            raise ValueError(error_msg)
 
-        start_time = time.perf_counter()
+        # Checks if parquet was already generated
+        post_processing_gridcell_path = self.post_processing_gridcells_folder_path / \
+            gridcell_id
+        parquet_filepath = post_processing_gridcell_path / \
+            f"daily_{spinup_or_experiment}.parquet"
 
-        if debug_console:
-            if generate_area_csv:
-                logger.info(F"Generating daily and area CSVs for gridcell '{gridcell_folder}'...")
-            else:
-                logger.info(F"Generating daily CSV for gridcell '{gridcell_folder}'...")
+        # if parquet already exists, read it and return df
+        if parquet_filepath.exists():
+            if not silent:
+                logger.info(f"Parquet file {parquet_filepath.parent.name}/{parquet_filepath.name} already exists!")
+            
+            # Read parquet file
+            df = pd.read_parquet(parquet_filepath)
 
-        # Instantiate the gridcell handler and ensure the output folder exists
-        grd = gridcell_output_folder(self.output_folder_path / gridcell_folder)
-        grd.gridcell_post_processing_folder_path.mkdir(parents=True, exist_ok=True)
+            # Return df
+            return df                            
 
-        # Phase 1: load all pkz files in parallel (I/O-bound)
-        all_data, _ = grd.read_pkzs_parallel(
-            debug_console = debug_console,
-            column_names_to_read = output_vars
-        )
+        # Otherwise, create parquet and return df
+        else:
+            if not silent:
+                logger.info(f"Generating parquet file {parquet_filepath.parent.name}/{parquet_filepath.name}...")
 
-        # Phase 2: write the requested CSVs.
-        # Both functions raise ValueError if no data falls within the requested years,
-        # so there's no need to check their return values here.
-        if generate_daily_csv:
-            grd.generate_daily_csv(debug_console = debug_console)
-        # if generate_area_csv:
-        #     grd.generate_area_csv(all_data, debug_console = debug_console)
+            t0 = time.perf_counter()
 
-        if debug_console:
-            elapsed = time.perf_counter() - start_time
-            logger.success(f"Total processing time = {elapsed:.4f} seconds! CSV file(s) was(were) saved in: {grd.gridcell_post_processing_folder_path.resolve()}")
+            # Creates post processing gridcell folder in case it does not exist
+            post_processing_gridcell_path.mkdir(parents=True, exist_ok=True)
 
-
-    def REVER_generate_csvs_for_all_gridcells(self,
-                                        debug_console: Optional[bool] = False,
-                                        generate_daily_csv: Optional[bool] = True,
-                                        generate_area_csv: Optional[bool] = False):
-
-        if not generate_daily_csv and not generate_area_csv:
-            logger.warning(f"When generating CSV files, at least one of the function parameters 'generate_daily_csv' ({generate_daily_csv}) or 'generate_area_csv' ({generate_area_csv}) must be True!")
-            return False
-
-
-        # TODO calcular estimativa baseada em quais CSVs serão gerados...
-
-
-        # Estimated size and time for all gridcells
-        estimated_size_for_all_gridcells_in_bytes = (self.ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES + self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES) * len(self.gridcells)
-        estimated_time_for_all_gridcells_in_s = self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S * len(self.gridcells)
-
-        # Check if user wants to continue
-        if not self._check_estimated_time_and_space_with_user(estimated_size_for_all_gridcells_in_bytes, estimated_time_for_all_gridcells_in_s):
-            return False
-
-        # Process each gridcell
-        
-        # No use of parallel processing here because it is being used inside each
-        # ... gridcell call when reading pkzs files. Otherwise we would have I/O saturation.
-        
-        start_time = time.perf_counter()
-
-        logger.info("Generating gridcells CSVs...")
-        for gridcell_folder in tqdm(self.gridcells, desc="Gridcells", unit="gridcells"):
-            self.generate_csvs_for_gridcell_folder(
-                gridcell_folder,
-                debug_console = debug_console,
-                generate_daily_csv = generate_daily_csv,
-                generate_area_csv = generate_area_csv
+            # Set pkz paths that will need to be read
+            pkz_files_to_read = _list_experiment_or_spinup_pkz_files_from_gridcell(
+                gridcell_folderpath = self.output_folder_path / gridcell_id,
+                first_pkz_id__experiment = self.FIRST_PKZ_ID_EXPERIMENT,
+                spinup_or_experiment = spinup_or_experiment
             )
 
-        elapsed = time.perf_counter() - start_time
-        logger.success(f"Total processing time = {elapsed:.4f} seconds!")
-        
-        # After creating all csvs, check if they were generated
-        self.check_if_all_csvs_were_generated()
-      
+            # Generates a df for each pkz
+            dfs = _parallel_executor(
+                X = pkz_files_to_read,
+                func = lambda f: pkz(f).read_as_df(),
+                show_progress_bar = show_progress_bar,
+                unit = "pkz"
+            )
 
+            # Concat all pkz dataframes
+            df_all = pd.concat(dfs)
+
+            # Sort by "pkz_filepath" and "date
+            df_all = df_all.reset_index()
+            df_all = df_all.sort_values(["pkz_filename", "date"]).set_index("date")
+
+            if not silent and debug_console:
+                elapsed = time.perf_counter() - t0
+                logger.success(f"It took {elapsed:.4f} seconds to merge all pkzs daily dataframes")
+
+            # Saves parquet file
+            df_all.to_parquet(parquet_filepath, index=True)
+
+            # Return df
+            return df_all
+
+    def _generate_daily_df_parquet_for_N_gridcells(self,
+                                                  gridcells_ids: list,
+                                                  spinup_or_experiment: str = "experiment"):
+
+        # Check spinup_or_experiment parameter
+        if spinup_or_experiment not in ["spinup", "experiment"]:
+            error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        logger.info("Checking if all parquet files were already generated...")
+        
+        # Check if all parpquet files were already generated
+        missing_parquets_gridcells = []
+        for gridcell_id in gridcells_ids:
+            
+            parquet_filepath = self.post_processing_gridcells_folder_path / \
+                gridcell_id / \
+                f"daily_{spinup_or_experiment}.parquet"
+    
+            # Checks if parquet was already generated
+            if not parquet_filepath.exists():
+                missing_parquets_gridcells.append(gridcell_id)
+
+        if len(missing_parquets_gridcells) == 0:
+            logger.success("All .parquet files are already generated!")
+            return True
+        else:
+            logger.warning(f"{len(missing_parquets_gridcells)} parquet files from total of {len(gridcells_ids)} requested are missing! Generating missing parquets...")
+
+        # At this point, all or some parquet files were not generated.
+        # Generating missing parquets!
+
+        for gridcell_id in tqdm(missing_parquets_gridcells, desc=f"Generating {spinup_or_experiment} parquets", unit="gridcell"):
+            self._get_daily_df_parquet_or_generate_for_gridcell(
+                gridcell_id = gridcell_id,
+                spinup_or_experiment = spinup_or_experiment,
+                show_progress_bar = False
+            )
+
+
+    # ======================================================
+    # TODO Methods to create CSV files
+    # ======================================================
+
+    def _generate_daily_csv_for_gridcell(self,
+                            gridcell_id: str,
+                            spinup_or_experiment: str = "experiment",
+                            debug_console: Optional[bool] = False):
+
+        """Write daily CSV (experiment or spinup)."""
+
+        # TODO check valid gridcell id
+
+        # Check spinup_or_experiment parameter
+        if spinup_or_experiment not in ["spinup", "experiment"]:
+            error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        # Set csv filepath
+        csv_filepath = None
+        if spinup_or_experiment == "experiment":
+            csv_filepath = self.post_processing_gridcells_folder_path / \
+                gridcell_id / \
+                self.CSV_DAILY_EXPERIMENT_FILENAME
+        else:
+            csv_filepath = self.post_processing_gridcells_folder_path / \
+                gridcell_id / \
+                self.CSV_DAILY_SPINUP_FILENAME
+
+        # Check if CSV was already generated
+        if csv_filepath.exists():
+            logger.info(f"CSV daily {spinup_or_experiment} CSV for gridcell {gridcell_id} already exists. Skipping...")
+            return False
+
+        logger.info(f"Generating daily {spinup_or_experiment} CSV for gridcell {gridcell_id}...")
+
+        t0 = time.perf_counter()
+
+        # Read df (from generated parquet or from raw pkz files)
+        df = self._get_daily_df_parquet_or_generate_for_gridcell(
+            gridcell_id = gridcell_id,
+            spinup_or_experiment = spinup_or_experiment
+        )
+
+        # Save CSV
+        df.to_csv(csv_filepath, index=True, encoding="utf-8")
+
+        # Check if CSV was generated
+        if not csv_filepath.exists():
+            error_msg = f"CSV {csv_filepath} was not generated!"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        if debug_console:
+            elapsed = time.perf_counter() - t0
+            logger.success(f"Generated daily {spinup_or_experiment} CSV in {elapsed:.4f} seconds")
+
+    def generate_daily_csv_for_N_gridcells(self,
+                                           gridcells_ids: list,
+                                           spinup_or_experiment: str = "experiment"):
+
+        # # TODO estimated time
+
+        # # Estimated size and time for all gridcells
+        # estimated_size_for_all_gridcells_in_bytes = (self.ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES + self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES) * len(self.gridcells)
+        # estimated_time_for_all_gridcells_in_s = self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S * len(self.gridcells)
+
+        # # Check if user wants to continue
+        # if not self._check_estimated_time_and_space_with_user(estimated_size_for_all_gridcells_in_bytes, estimated_time_for_all_gridcells_in_s):
+        #     return False
+
+        
+        # Check spinup_or_experiment parameter
+        if spinup_or_experiment not in ["spinup", "experiment"]:
+            error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+        logger.info(f"Generating CSVs for {len(gridcells_ids)} gridcells...")
+
+        for gridcell_id in tqdm(gridcells_ids, desc=f"Generating {spinup_or_experiment} parquets", unit="gridcell"):
+            self._generate_daily_csv_for_gridcell(
+                gridcell_id = gridcell_id,
+                spinup_or_experiment = spinup_or_experiment
+            )
+
+    def REVER_generate_area_csv(self,
+                                all_data: list,
+                                debug_console: Optional[bool] = False):
+
+        a = 1
+        
+        # """Write area_experiment.csv using the already-loaded pkz data."""
+        # if debug_console:
+        #     logger.info("Generating area CSV...")
+
+        # t0 = time.perf_counter()
+
+        # seen_dates = set()
+        # area_header = None
+        # processed = 0
+
+        # with self.csv_area_path.open("w", newline="", encoding="utf-8",
+        #                 buffering=1024 * 1024) as area_file:
+        #     writer = csv.writer(area_file)
+
+        #     for path, data in zip(self.pkzs_experiment_filenames, all_data):
+        #         if "sind" not in data or "area" not in data:
+        #             error_msg = f"Missing 'sind' or 'area' in {path.name}"
+        #             logger.error(error_msg)
+        #             raise ValueError(error_msg)
+
+        #         area = np.asarray(data["area"])
+        #         if area.ndim != 2:
+        #             error_msg = f"Expected area to be 2D (PLS, days): {path.name}, {area.shape}"
+        #             logger.error(error_msg)
+        #             raise ValueError(error_msg)
+
+        #         n_pls, n_days = area.shape
+        #         area_T = area.T  # view (n_days, n_pls); no copy
+
+        #         start_index = int(data["sind"])
+        #         dates = [date(1860, 1, 1) + timedelta(days=start_index + i)
+        #                 for i in range(n_days)]
+        #         selected = [i for i, d in enumerate(dates)
+        #                     if 1979  <= d.year <= 2016]
+                                
+        #         if not selected:
+        #             continue
+
+        #         selected_dates = [dates[i] for i in selected]
+        #         overlap = seen_dates.intersection(selected_dates)
+        #         if overlap:
+        #             error_msg = f"Duplicate date {min(overlap)} in {path.name};"
+        #             logger.error(error_msg)
+        #             raise ValueError(error_msg)
+
+        #         seen_dates.update(selected_dates)
+
+        #         current_header = ["date"] + [f"pls_{i:04d}" for i in range(n_pls)]
+        #         if area_header is None:
+        #             area_header = current_header
+        #             writer.writerow(area_header)
+        #         elif current_header != area_header:
+        #             error_msg = f"Number of PLSs changed in {path.name}"
+        #             logger.error(error_msg)
+        #             raise ValueError(error_msg)
+
+        #         for row, index in enumerate(selected):
+        #             date_str = selected_dates[row].isoformat()
+        #             writer.writerow([date_str, *area_T[index]])
+
+        #         processed += 1
+
+        # if processed == 0:
+        #     self.csv_area_path.unlink(missing_ok=True)
+            
+        #     error_msg = f"No data found within the requested years for gridcell '{self.gridcell_post_processing_folder_path.name}'"
+        #     logger.error(error_msg)
+        #     raise ValueError(error_msg)
+
+        # # Check if CSV was generated
+        # self.generated_area_csv = True if self.csv_area_path.exists() else False
+
+        # if debug_console:
+        #     elapsed = time.perf_counter() - t0
+        #     logger.success(f"Area CSV was generated. It took {elapsed:.4f} seconds")
+
+        # return True
+
+
+    # ======================================================
+    # Methods to create netcdf files
+    # ======================================================
+    
     def _parse_gridcell_name(self, name):
         """'gridcell186-249' -> (y=186, x=249)."""
         m = re.fullmatch(r"gridcell(\d+)-(\d+)", name)
@@ -836,7 +782,6 @@ class CAETEOutputs:
             raise ValueError(f"Invalid gridcell name: {name!r}")
         y, x = int(m.group(1)), int(m.group(2))
         return y, x
-
 
     def _gridcell_to_latlon(self, y, x):
         """Convert (y, x) grid indices to (lat, lon) in WGS84."""
@@ -852,111 +797,58 @@ class CAETEOutputs:
 
         """ reverse_coord - Given Y and X indices in the array (360,720//0.5° lon-lat returns the corresponding geographic (WGS84) coordinates (decimal degrees)"""
 
-
-    def _creates_parquet_path(self, spinup_or_experiment, gridcell_id):
-        return self.post_processing_parquet_dfs_folder_path / f"daily_{spinup_or_experiment}_{gridcell_id}.parquet"
-
-
-    def generate_daily_parquet_for_each_gridcell(self, spinup_or_experiment: str = "experiment"):
-
-        #
-        # Check if dataframe will be generated for spinup pkz files or for
-        # ... experiment pkz files
-        #
-        if spinup_or_experiment not in ["spinup", "experiment"]:
-            error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-
-        
-        # Creates parquet folder if it does not exist
-        self.post_processing_parquet_dfs_folder_path.mkdir(parents=True, exist_ok=True)
-
-        # Check if all parpquet files were already generated
-        all_parquets_already_generated = True
-        for gridcell_id in tqdm(self.gridcells, desc=f"Checking parquets", unit="gridcell"):
-            parquet_output_path = self._creates_parquet_path(spinup_or_experiment, gridcell_id)
-
-            if not parquet_output_path.exists():
-                all_parquets_already_generated = False
-                break
-
-        if all_parquets_already_generated:
-            logger.success("All .parquet files are already generated!")
-            return True
-        else:
-            logger.success("Some parquet files are missing! Generating missing parquets...")
-
-        # At this point, all or some parquet files were not generated.
-        # Generating missing parquets!
-
-        for gridcell_id in tqdm(self.gridcells, desc=f"Generating {spinup_or_experiment} parquets", unit="gridcell"):
-            parquet_output_path = self._creates_parquet_path(spinup_or_experiment, gridcell_id)
-
-            if parquet_output_path.exists():
-                continue
-
-            # At this point, this parquet file was not generated. So generates it.
-                        
-            grd = gridcell_output_folder(
-                folder_path = self.output_folder_path / gridcell_id,
-                check_pkzs_columns = False,
-                validate_gridcell_folder = False
-            )
-            df = grd.generate_daily_df_for_gridcell(
-                spinup_or_experiment = spinup_or_experiment,
-                show_progress_bar = False
-            )
-            # Save parquet
-            df.to_parquet(parquet_output_path, index=True)
-
-
-    def build_netcdf_for_vars(self, vars, mask=None):
+    def generate_netcdf_for_N_variables(self, variables: list):
         """Build one NetCDF per variable with dims (time, gridcell).
 
         Parameters
         ----------
-        var : str
-            Variables to extract (e.g. ['npp',...]).
-        mask : np.ndarray or None
-            Boolean mask (360, 720) where True = INSIDE the Amazon.
-            If given, only gridcells inside the mask are processed.
+        variables : list
+            Variables to extract (e.g. ['npp', 'photo', ...]).
         """
 
         # Creates netcdf folder if it does not exist
         self.post_processing_nc_files_folder_path.mkdir(parents=True, exist_ok=True)
-        
-        lats, lons = [], []
-        daily_df_per_gridcell = []
-        lats_list, lons_list = [], []
+
+        # Generates parquet files for all gridcells
+        self._generate_daily_df_parquet_for_N_gridcells(
+            gridcells_ids = self.gridcells,
+            spinup_or_experiment = "experiment"
+        )
+
+        #
+        # # Now, just read parquet pre-processed files!
+        #
 
         # Generates nc for each var
-        for var_name in vars:
+        for var_name in variables:
             var_nc_filename = f"{var_name}.nc"
             var_nc_path = self.post_processing_nc_files_folder_path / var_nc_filename
-
+            
             # Skip if var nc was already generated
             if var_nc_path.exists():
                 logger.info(f"netcdf file {var_nc_path.name} was already generated. Skipping...")
                 continue
 
+            logger.info(f"Generating netcdf file {var_nc_filename}...")
+
+            
+            daily_df_per_gridcell = []
+            lats_list, lons_list = [], []
             for gridcell_id in tqdm(self.gridcells, desc=f"Building {var_nc_filename}", unit="gridcell"):
                 
-                # Load df from .parquet file
-                parquet_output_path = self.post_processing_parquet_dfs_folder_path / f"daily_{gridcell_id}.parquet"
+                # Load df from .parquet file or creates it
+                df = self._get_daily_df_parquet_or_generate_for_gridcell(
+                    gridcell_id = gridcell_id,
+                    spinup_or_experiment = "experiment",
+                    silent = True
+                )
 
-                df = pd.read_parquet(parquet_output_path, columns=[var_name])
-                
                 #
                 # Creates nc file
                 #
 
                 # Parse gridcell name
                 y, x = self._parse_gridcell_name(gridcell_id)
-
-                # Skip gridcells outside the mask (if provided)
-                if mask is not None and not mask[y, x]:
-                    continue
 
                 lat, lon = self._gridcell_to_latlon(y, x)
                 daily_df_per_gridcell.append(df[var_name])
@@ -1019,13 +911,10 @@ class CAETEOutputs:
                 }
             }
             
-            
             # Overwrite nc file
             var_nc_path.unlink(missing_ok=True)
             ds.to_netcdf(var_nc_path, encoding=encoding)
             
-            return var_nc_path
-
 
 
 
@@ -1060,34 +949,48 @@ if __name__ == "__main__":
     # print(df.head())
     # print(df.tail())
 
-    
-    # ---------------------------------
-    # gridcell_output_folder
-    # ---------------------------------
 
-    # out = gridcell_output_folder("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws/gridcell186-239")
 
-    # df = out.generate_daily_df_for_gridcell(
-    #     column_names_to_read = ["sorbed_p", "npp"],
-    #     debug_console = True,
-    #     spinup_or_experiment = "experiment"
-    #     # spinup_or_experiment = "spinup"
-    # )
-    # print(df.head())
-    # print(df.tail())
-    # print(df.shape)
+
+    # # ---------------------------------
+    # # CAETE Outputs
+    # # ---------------------------------
+
+    out_path = "/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws"
+    # out_path = "/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500"
     
     
-    # out.generate_daily_csv(
-    #     debug_console = True,
-    #     column_names_to_read = ["photo"]
-    #     # spinup_or_experiment = "experiment",
-    #     spinup_or_experiment = "spinup",
-    # )
+    o = CAETEOutputs(output_folder_path = out_path, startup_checking = False)
+
+    # print(o.npls)
+    # print(o.pkzs_column_names)
+    # print(o.pkzs_column_names_daily)
+    # print(o.gridcells)
+    # print(o.output_folder_path)
+    # print(o.post_processing_folder_path)
+    # print(o.post_processing_nc_files_folder_path)
+
+
+    # TODO estimate time
+    
+
+    o.generate_daily_csv_for_N_gridcells(
+        # gridcells_ids = o.gridcells,
+        # gridcells_ids = ["gridcell176-218", "gridcell176-219"],
+        gridcells_ids = ["gridcell176-218"],
+        spinup_or_experiment = "spinup"
+    )
+
+    # o.generate_netcdf_for_N_variables(variables = ['npp', 'photo', 'emaxm'])
 
 
 
 
+
+
+    # # ---------------------------------
+    # # mask
+    # # ---------------------------------
 
     # mask = np.load("/home/luanabeckerdaluz/git/CAETE/input/mask/mask_BIOMA.npy")
     # # mask = np.load("/home/luanabeckerdaluz/git/CAETE/input/mask/mask_raisg-360-720.npy")
@@ -1103,77 +1006,9 @@ if __name__ == "__main__":
 
 
 
-
-
-    o = CAETEOutputs("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws")
-
-    # print(o.pkzs_column_names)
-    o.generate_daily_parquet_for_each_gridcell(spinup_or_experiment="spinup")
-    
-    # o.build_netcdf_for_vars(vars = ['npp', 'photo', 'emaxm'])
-
-
-
-
-
-
-    # o = CAETEOutputs(
-    #     output_folder_path = "/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500",
-    #     check_pkzs_columns = False,
-    #     validate_gridcell_folder = False
-    # )
-
-    # o.build_netcdf_for_variable(var_name = "npp")
-
-
-
-
-
-    # ds = xr.open_dataset("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws/post_processing/netcdf_files/npp.nc")
-
-    # # 2) Eixos únicos de lat/lon
-    # lats = np.unique(ds["lat"].values)
-    # lons = np.unique(ds["lon"].values)
-    # ny, nx = len(lats), len(lons)
-
-    # lat_to_iy = {v: i for i, v in enumerate(lats)}
-    # lon_to_ix = {v: i for i, v in enumerate(lons)}
-
-    # # Cria um gradiente: cada pixel recebe iy + ix (varia espacialmente)
-    # data_3d = np.full((ds.sizes["time"], ny, nx), np.nan, dtype=np.float32)
-    # for i in range(ds.sizes["gridcell"]):
-    #     iy = lat_to_iy[ds["lat"].values[i]]
-    #     ix = lon_to_ix[ds["lon"].values[i]]
-    #     # Valor artificial: soma dos índices (cada pixel tem um valor diferente)
-    #     data_3d[:, iy, ix] = iy + ix
-
-    # ds3 = xr.Dataset(
-    #     {"test": (("time", "lat", "lon"), data_3d)},
-    #     coords={"time": ds["time"], "lat": lats, "lon": lons},
-    # )
-
-    # ds3["test"].isel(time=0).plot(figsize=(10, 8), cmap="viridis")
-    # plt.title("Gradiente artificial (iy + ix)")
-    # plt.show()
-
-
-
-
-
-    
-    # out = CAETEOutputs("/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500")
-
-    # logger.info(out.gridcells)
-    # logger.info(out.output_folder_path)ting daily CSV for gr
-    # logger.info(out.pkzs_column_names)
-
-    # out.generate_csvs_for_gridcell_folder("gridcell186-239", debug_console = True)
-    
-
-
-
-    # print(out.pkzs_column_names)
-    # out.generate_csvs_for_all_gridcells(debug_console = True)
+    # # ---------------------------------
+    # # Logger
+    # # ---------------------------------
 
     # logger.debug("Mensagem de debug")
     # logger.info("Mensagem informativa")
