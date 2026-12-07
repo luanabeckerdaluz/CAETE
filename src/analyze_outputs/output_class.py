@@ -33,21 +33,21 @@ import pyarrow
 # -------------------
 
 @staticmethod
-def _parallel_executor(X: list,
+def _parallel_executor(x: list,
                        func: Callable,
                        max_workers: Optional[int] = 8,
                        show_progress_bar: bool = True,
                        desc: str = "Processing",
                        unit: str = "item"):
-    if not X:
+    if not x:
         return []
 
-    n_workers = min(max_workers, len(X))
+    n_workers = min(max_workers, len(x))
     with ThreadPoolExecutor(max_workers=n_workers) as executor:
         if show_progress_bar:
-            res = list(tqdm(executor.map(func, X), total=len(X), desc = desc, unit = unit))
+            res = list(tqdm(executor.map(func, x), total=len(x), desc = desc, unit = unit))
         else:
-            res = list(executor.map(func, X))
+            res = list(executor.map(func, x))
     return res
 
 @staticmethod
@@ -55,11 +55,12 @@ def _list_all_pkz_files_from_gridcell(gridcell_folderpath: Path):
 
     """Function to list all pkz files from a gridcell folder."""
 
+    spin_filename_format = re.compile(r"spin(\d+)\.pkz$")
+    
     # List all pkz files from a gridcell folder
-    SPIN_FILENAME_RE = re.compile(r"spin(\d+)\.pkz$")
     files = []
     for path in gridcell_folderpath.iterdir():
-        match = SPIN_FILENAME_RE.fullmatch(path.name)
+        match = spin_filename_format.fullmatch(path.name)
         if match:
             files.append((int(match.group(1)), path))
     files = [path for _, path in sorted(files)]
@@ -75,7 +76,10 @@ def _list_experiment_or_spinup_pkz_files_from_gridcell(gridcell_folderpath: Path
 
     # Check spinup_or_experiment parameter
     if spinup_or_experiment not in ["spinup", "experiment"]:
-        error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
+        error_msg = (
+            f"Parameter 'spinup_or_experiment' must be 'spinup' or "
+            "'experiment'. Value = '{spinup_or_experiment}'. "
+        )
         logger.error(error_msg)
         raise ValueError(error_msg)
 
@@ -133,7 +137,10 @@ class pkz():
             # Get number of PLSs
             area = np.asarray(self.data["area"])
             if area.ndim != 2:
-                error_msg = f"Expected area to be 2D (PLS, days): {self.pkz_filepath}, {area.shape}"
+                error_msg = (
+                    f"Expected area to be 2D (PLS, days): "
+                    "{self.pkz_filepath}, {area.shape}"
+                )
                 logger.error(error_msg)
                 raise ValueError(error_msg)
             self.npls, _ = area.shape
@@ -246,7 +253,10 @@ class CAETEOutputs:
         self.output_folder_path = Path(output_folder_path).resolve()
         # Check if output folder exists and if it is a directory
         if not self.output_folder_path.exists():
-            raise SystemExit(f"Output folder {output_folder_path} does not exist or format is incorrect!")
+            raise SystemExit(
+                f"Output folder {output_folder_path} does not exist"
+                "or format is incorrect!"
+            )
         if not self.output_folder_path.is_dir():
             raise SystemExit(f"Directory does not exist: {output_folder_path}")
 
@@ -260,8 +270,8 @@ class CAETEOutputs:
             "gridcells_dfs_parquet_files"
 
         # Setup logger
-        LOGFILE_NAME = self.post_processing_folder_path / "CAETEOutputs.log"
-        LOG_FORMAT = (
+        logfile_name = self.post_processing_folder_path / "CAETEOutputs.log"
+        log_format = (
             "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
             # "<cyan>{function}</cyan> - "
             "<level>{message}</level>"
@@ -269,25 +279,25 @@ class CAETEOutputs:
         # Remove default handler to avoid duplicated logs
         logger.remove()
         # Set logger for console (terminal) with colors
-        logger.add(sys.stderr, format=LOG_FORMAT, colorize=True, level="DEBUG")
+        logger.add(sys.stderr, format=log_format, colorize=True, level="DEBUG")
         # Set logger for file (without colors)
-        logger.add(LOGFILE_NAME, format=LOG_FORMAT, colorize=False, mode="w", level="DEBUG")
+        logger.add(logfile_name, format=log_format, colorize=False, mode="w", level="DEBUG")
 
         # Set pkzs infos
-        self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL = 73
-        self.FIRST_PKZ_ID_EXPERIMENT = 36
+        self.number_of_pkz_files_per_gridcell = 73
+        self.first_pkz_id_experiment = 36
 
-        # Size estimations
-        self.ESTIMATED_SIZE_MB_CSV_DAILY_EXPERIMENT_PARQUET = 4.7
-        self.ESTIMATED_SIZE_MB_CSV_DAILY_EXPERIMENT_CSV = 9.3
-        self.ESTIMATED_SIZE_MB_CSV_DAILY_SPINUP_PARQUET = 45
-        self.ESTIMATED_SIZE_MB_CSV_DAILY_SPINUP_CSV = 94
-        self.ESTIMATED_SIZE_MB_CSV_DAILY_AREA_PARQUET = 139
-        self.ESTIMATED_SIZE_MB_CSV_DAILY_AREA_CSV = 516
+        # # Size estimations
+        # self.ESTIMATED_SIZE_MB_CSV_DAILY_EXPERIMENT_PARQUET = 4.7
+        # self.ESTIMATED_SIZE_MB_CSV_DAILY_EXPERIMENT_CSV = 9.3
+        # self.ESTIMATED_SIZE_MB_CSV_DAILY_SPINUP_PARQUET = 45
+        # self.ESTIMATED_SIZE_MB_CSV_DAILY_SPINUP_CSV = 94
+        # self.ESTIMATED_SIZE_MB_CSV_DAILY_AREA_PARQUET = 139
+        # self.ESTIMATED_SIZE_MB_CSV_DAILY_AREA_CSV = 516
 
-        self.ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES = 17887656
-        self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES  = 637657983
-        self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S = 2.3
+        # self.ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES = 17887656
+        # self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES  = 637657983
+        # self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S = 2.3
 
         # Check valid CAETÊ output folder (must contain pls table, gridcell folders, etc)
         self._validate_caete_output_folder()
@@ -325,8 +335,6 @@ class CAETEOutputs:
         self.available_daily_variables = p.column_names_daily
 
 
-        # TODO eu que defino pkzs_column_names_daily
-
     # ==========================================================
     # Class startup checking
     # ==========================================================
@@ -357,7 +365,10 @@ class CAETEOutputs:
             ):
                 return True
 
-        raise FileNotFoundError(f"Folder '{self.output_folder_path}' is not a valid CAETÊ output folder!")
+        raise FileNotFoundError(
+            f"Folder '{self.output_folder_path}' is not a valid "
+            "CAETÊ output folder!"
+        )
 
     def _validate_gridcell_folders(self):
 
@@ -376,14 +387,14 @@ class CAETEOutputs:
             # Check if folder contains N pkzs
             all_pkz_files = _list_all_pkz_files_from_gridcell(gridcell_folderpath)
 
-            if len(all_pkz_files) != self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL:
+            if len(all_pkz_files) != self.number_of_pkz_files_per_gridcell:
                 invalid_gridcell_folders.append(gridcell_id)
 
-                error_msg = f"Invalid gridcell folder '{gridcell_id}'! This folder should contain {self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL} pkz files but it contains {len(all_pkz_files)}"
+                error_msg = f"Invalid gridcell folder '{gridcell_id}'! This folder should contain {self.number_of_pkz_files_per_gridcell} pkz files but it contains {len(all_pkz_files)}"
                 logger.error(error_msg)
 
         if len(invalid_gridcell_folders) > 0:
-            error_msg = f"Invalid gridcell folders: '{invalid_gridcell_folders}'! This folders contains less than {self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL} pkz files"
+            error_msg = f"Invalid gridcell folders: '{invalid_gridcell_folders}'! This folders contains less than {self.number_of_pkz_files_per_gridcell} pkz files"
             logger.error(error_msg)
             raise ValueError(error_msg)
 
@@ -420,7 +431,7 @@ class CAETEOutputs:
         # Read all pkzs column names
         t0 = time.perf_counter()
         column_names_for_all_pkzs = _parallel_executor(
-            X = pkzs_filepaths_to_check,
+            x = pkzs_filepaths_to_check,
             func = _read_pkz_column_names,
             show_progress_bar = False,
             # desc = "Checking pkzs column names",
@@ -438,7 +449,10 @@ class CAETEOutputs:
         for d in tqdm(column_names_for_all_pkzs[1:], unit="pkz"):
             (pkz_filename, column_names), = d.items()
             if not np.array_equal(first_pkz_column_names, column_names):
-                error_msg = f"Column names in pkz file '{pkz_filename}' differ from the first pkz file '{first_pkz_filename}'"
+                error_msg = (
+                    f"Column names in pkz file '{pkz_filename}' differ "
+                    "from the first pkz file '{first_pkz_filename}'"
+                )
                 logger.error(error_msg)
                 raise ValueError(error_msg)
 
@@ -492,39 +506,39 @@ class CAETEOutputs:
             logger.error(error_msg)
             raise ValueError(error_msg)
 
-    def _check_estimated_time_and_space_with_user(self,
-                                                  estimated_size_bytes: int,
-                                                  estimated_time_s: int):
-        estimated_size_GB = estimated_size_bytes / (1024**3)
-        estimated_time_min = estimated_time_s / 60
+    # def _check_estimated_time_and_space_with_user(self,
+    #                                               estimated_size_bytes: int,
+    #                                               estimated_time_s: int):
+    #     estimated_size_GB = estimated_size_bytes / (1024**3)
+    #     estimated_time_min = estimated_time_s / 60
 
-        estimated_time_string = ""
-        if estimated_time_min < 1:
-            estimated_time_string = f"{estimated_time_s:.2f} seconds"
-        else:
-            estimated_time_string = f"{estimated_time_min:.2f} min"
+    #     estimated_time_string = ""
+    #     if estimated_time_min < 1:
+    #         estimated_time_string = f"{estimated_time_s:.2f} seconds"
+    #     else:
+    #         estimated_time_string = f"{estimated_time_min:.2f} min"
 
-        # Check storage available space
-        total, used, free = shutil.disk_usage(Path(self.output_folder_path).resolve())
-        # total_gb     = total     / (1024 ** 3)
-        # used_gb      = used      / (1024 ** 3)
-        free_GB = free / (1024**3)
+    #     # Check storage available space
+    #     total, used, free = shutil.disk_usage(Path(self.output_folder_path).resolve())
+    #     # total_gb     = total     / (1024 ** 3)
+    #     # used_gb      = used      / (1024 ** 3)
+    #     free_GB = free / (1024**3)
 
-        # Check if estimated total size is greater than available disk space
-        if (estimated_size_bytes > free):
-            error_msg = f"Total estimated size for all CSV files ({estimated_size_GB:.2f}GB) are greater than the available disk space ({free_GB}GB)!"
-            logger.error(error_msg)
-            raise ValueError(error_msg)
+    #     # Check if estimated total size is greater than available disk space
+    #     if (estimated_size_bytes > free):
+    #         error_msg = f"Total estimated size for all CSV files ({estimated_size_GB:.2f}GB) are greater than the available disk space ({free_GB}GB)!"
+    #         logger.error(error_msg)
+    #         raise ValueError(error_msg)
 
-        # Check if user wants to continue
-        while True:
-            i = input(f"Estimated size / time: {estimated_size_GB:.2f} GB / {estimated_time_string}. Continue? (y/n): ")
-            if i == 'y':
-                return True
-            elif i == 'n':
-                return False
-            else:
-                pass
+    #     # Check if user wants to continue
+    #     while True:
+    #         i = input(f"Estimated size / time: {estimated_size_GB:.2f} GB / {estimated_time_string}. Continue? (y/n): ")
+    #         if i == 'y':
+    #             return True
+    #         elif i == 'n':
+    #             return False
+    #         else:
+    #             pass
 
     # ==========================================================
     # Creates or read parquet files (gridcell daily or area df)
@@ -539,7 +553,10 @@ class CAETEOutputs:
         # Check df_to_read parameter
         PARAMETER_OPTIONS = ["daily_experiment", "daily_spinup", "area_experiment"]
         if df_to_read not in PARAMETER_OPTIONS:
-            error_msg = f"Parameter 'df_to_read' must be {PARAMETER_OPTIONS}. Value = '{df_to_read}'. "
+            error_msg = (
+                f"Parameter 'df_to_read' must be {PARAMETER_OPTIONS}. "
+                "Value = '{df_to_read}'. "
+            )
             logger.error(error_msg)
             raise ValueError(error_msg)
 
@@ -581,7 +598,7 @@ class CAETEOutputs:
                 spinup_or_experiment = "experiment"
             pkz_files_to_read = _list_experiment_or_spinup_pkz_files_from_gridcell(
                 gridcell_folderpath = self.output_folder_path / gridcell_id,
-                first_pkz_id__experiment = self.FIRST_PKZ_ID_EXPERIMENT,
+                first_pkz_id__experiment = self.first_pkz_id_experiment,
                 spinup_or_experiment = spinup_or_experiment
             )
 
@@ -596,7 +613,7 @@ class CAETEOutputs:
 
             # Generates a df for each pkz
             dfs = _parallel_executor(
-                X = pkz_files_to_read,
+                x = pkz_files_to_read,
                 func = func_to_read_df,
                 show_progress_bar = show_progress_bar,
                 unit = "pkz"
@@ -746,14 +763,16 @@ class CAETEOutputs:
         self.post_processing_nc_files_folder_path.mkdir(parents=True, exist_ok=True)
 
         # Check if all required nc files were already generated
-        all_nc_already_generated = True
+        missin_variables_to_generate = []
         for var_name in variables:
             var_nc_path = self.post_processing_nc_files_folder_path / f"{var_name}.nc"
-            if not var_nc_path.exists():
-                all_nc_already_generated = False
-                break
+            if var_nc_path.exists():
+                logger.success(f"Netcdf '{var_nc_path.name}' already exists! Skipping...")
+                continue
+            else:
+                missin_variables_to_generate.append(var_name)
 
-        if all_nc_already_generated:
+        if len(missin_variables_to_generate) == 0:
             logger.success("All required netcdf files were already generated! Skipping...")
             return True
 
@@ -763,7 +782,7 @@ class CAETEOutputs:
         logger.info("Generating gridcells daily experiment .parquet files before build nc file(s)...")
 
         # Generates parquet files for all gridcells
-        for gridcell_id in tqdm(self.gridcells, desc=f"Generating daily experiment parquets", unit="gridcell"):
+        for gridcell_id in tqdm(self.gridcells, desc="Generating daily experiment parquets", unit="gridcell"):
             self._get_df_parquet_or_generate_it_for_gridcell(
                 gridcell_id = gridcell_id,
                 df_to_read = "daily_experiment",
@@ -775,15 +794,12 @@ class CAETEOutputs:
         # # Now, just read parquet pre-processed files!
         #
 
+        logger.info(f"Generating netcdf for {len(missin_variables_to_generate)} variables...")
+
         # Generates nc for each var
-        for var_name in variables:
+        for var_name in missin_variables_to_generate:
             var_nc_filename = f"{var_name}.nc"
             var_nc_path = self.post_processing_nc_files_folder_path / var_nc_filename
-
-            # Skip if var nc was already generated
-            if var_nc_path.exists():
-                logger.info(f"netcdf file {var_nc_path.name} was already generated. Skipping...")
-                continue
 
             logger.info(f"Generating netcdf file {var_nc_filename}...")
 
