@@ -11,10 +11,13 @@ import time
 from typing import Callable, Optional
 
 # Third-party (direct usage)
+from InquirerPy import inquirer
+from InquirerPy.base.control import Choice
 from joblib import load
 from loguru import logger
 import numpy as np
 import pandas as pd
+import questionary
 from tqdm import tqdm
 import xarray as xr
 
@@ -256,9 +259,6 @@ class CAETEOutputs:
         self.post_processing_parquet_dfs_folder_path = self.post_processing_folder_path / \
             "gridcells_dfs_parquet_files"
 
-        # Check if required packages are installed
-        self._check_dependencies()
-
         # Setup logger
         LOGFILE_NAME = self.post_processing_folder_path / "CAETEOutputs.log"
         LOG_FORMAT = (
@@ -289,7 +289,8 @@ class CAETEOutputs:
         self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES  = 637657983
         self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S = 2.3
         
-
+        # Check valid CAETÊ output folder (must contain pls table, gridcell folders, etc)
+        self._validate_caete_output_folder()
 
         # Create post processing folders
         self.post_processing_folder_path.mkdir(parents=True, exist_ok=True)
@@ -321,16 +322,43 @@ class CAETEOutputs:
         p = pkz(pkz_filepath = first_pkz, read_npls = True)
         self.npls = p.npls
         self.pkzs_column_names = p.column_names
-        self.pkzs_column_names_daily = p.column_names_daily
+        self.available_daily_variables = p.column_names_daily
 
         
         # TODO eu que defino pkzs_column_names_daily
-
 
     # ==========================================================
     # Class startup checking
     # ==========================================================
 
+    def _validate_caete_output_folder(self) -> bool:
+        has_pls_attrs_csv = False
+        has_state_end_pkz = False
+        has_state_start_pkz = False
+        has_gridcell_dir = False
+
+        for entry in self.output_folder_path.iterdir():
+            name = entry.name
+            if entry.is_file():
+                if name.startswith("pls_attrs-") and name.endswith(".csv"):
+                    has_pls_attrs_csv = True
+                elif name.startswith("CAETE_STATE_END") and name.endswith(".pkz"):
+                    has_state_end_pkz = True
+                elif name.startswith("CAETE_STATE_START") and name.endswith(".pkz"):
+                    has_state_start_pkz = True
+            elif entry.is_dir() and name.startswith("gridcell"):
+                has_gridcell_dir = True
+
+            if (
+                has_pls_attrs_csv
+                and has_state_end_pkz
+                and has_state_start_pkz
+                and has_gridcell_dir
+            ):
+                return True
+
+        raise FileNotFoundError(f"Folder '{self.output_folder_path}' is not a valid CAETÊ output folder!")
+        
     def _validate_gridcell_folders(self):
         
         logger.info("Validating gridcell folders")
@@ -414,10 +442,9 @@ class CAETEOutputs:
                 logger.error(error_msg)
                 raise ValueError(error_msg)
 
-        elapsed = time.perf_counter() - t0
-        logger.success(f"pkz column names were checked for all gridcells in {elapsed:.4f} seconds")
+        # elapsed = time.perf_counter() - t0
+        # logger.success(f"pkz column names were checked for all gridcells in {elapsed:.4f} seconds")
 
-    
     # ==========================================================
     # Class utils functions
     # ==========================================================
@@ -449,6 +476,19 @@ class CAETEOutputs:
             return True
         else:
             error_msg = f"Gridcells {invalid_gridcells_ids} are not valid! Please check 'gridcells' valid values!"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+
+    def _validate_available_netcdf_variables(self, variables: list):
+        invalid_variables = []
+        for var_id in variables:
+            if var_id not in self.available_daily_variables:
+                invalid_variables.append(var_id)
+
+        if len(invalid_variables) == 0:
+            return True
+        else:
+            error_msg = f"Variables {invalid_variables} are not valid! Please check 'available_daily_variables' valid values!"
             logger.error(error_msg)
             raise ValueError(error_msg)
 
@@ -485,7 +525,6 @@ class CAETEOutputs:
                 return False
             else:
                 pass
-
 
     # ==========================================================
     # Creates or read parquet files (gridcell daily or area df)
@@ -580,7 +619,6 @@ class CAETEOutputs:
             # Return df
             return df_all
 
-
     # ==========================================================
     # Create CSV files
     # ==========================================================
@@ -670,7 +708,6 @@ class CAETEOutputs:
                 elapsed = time.perf_counter() - t0
                 logger.success(f"Generated {csv_filepath.parent.name}/{csv_filepath.name} CSV in {elapsed:.4f} seconds")
 
-
     # ==========================================================
     # Methods to create netcdf files
     # ==========================================================
@@ -702,6 +739,9 @@ class CAETEOutputs:
             Variables to extract (e.g. ['npp', 'photo', ...]).
         """
 
+        # Check if all variable names are valid
+        self._validate_available_netcdf_variables(variables)
+        
         # Creates netcdf folder if it does not exist
         self.post_processing_nc_files_folder_path.mkdir(parents=True, exist_ok=True)
 
@@ -841,82 +881,284 @@ class CAETEOutputs:
         # Precisa dos csvs? Ou Lê diretamente dos pkzsz filtrando variáveis????
         
 
+
+
 # -------------------
 #       Main
 # -------------------
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Generate daily CSV for experiment or spinup and generate NetCDF"
-            " files for gridcells."
+    AVAILABLE_OUTPUT_VARIABLES = {
+    # id      Description         unit      var     daily
+        'rsds'         : ['short_wav_rad_down', 'W m-2', True],
+        'wind'         : ['wind_velocity', 'm s-1', False],
+        'ps'           : ['sur_pressure', 'Pa', False],
+        'tas'          : ['sur_temperature_2m', 'celcius', False],
+        'tsoil'        : ['soil_temperature', 'celcius', 'soil_temp', False],
+        ####################
+        'pr'           : ['precipitation', 'Kg m-2 month-1', False],
+        'litter_l'     : ['Litter C flux - leaf', 'g m-2 day-1', 'll', False],
+        ####################
+        'cwd'          : ['Litter C flux - wood', 'g m-2 day-1', False],
+        'litter_fr'    : ['Litter C flux fine root', 'g m-2 day-1', 'lr', False],
+        ####################
+        'litter_n'     : ['Litter Nitrogen Flux', 'g m-2 day-1', 'ln', False],
+        ####################
+        'litter_p'     : ['Litter phosphorus flux', 'g m-2 day-1', 'lp', False],
+        ####################
+        'sto_c'        : ['PLant Reserve Carbon', 'g m-2', False],
+        'sto_n'        : ['Pant Reserve Nitrogen', 'g m-2', False],
+        'sto_p'        : ['Plant Reserve Phosphorus', 'g m-2', False],
+        'c_cost'       : ['Carbon costs of Nutrients Uptake', 'g m-2 day-1', 'cc', False],
+        ####################
+        'wsoil'        : ['soil_water_content-wsoil', 'kg m-2', 'mrso', False],
+        ####################
+        'evapm'        : ['evapotranspiration', 'kg m-2 day-1', 'et', False],
+        ####################
+        'emaxm'        : ['potent. evapotrasnpiration', 'kg m-2 day-1', 'etpot', False],
+        ####################
+        'runom'        : ['total_runoff', 'kg m-2 day-1', 'mrro', False],
+        ####################
+        'aresp'        : ['autothrophic respiration', 'kg m-2 year-1', 'ar', False],
+        ####################
+        'photo'        : ['gross primary productivity', 'kg m-2 year-1', 'gpp', False],
+        'npp'          : ['net primary productivity', 'kg m-2 year-1', False],
+        'lai'          : ['Leaf Area Index - LAI - BIG LEAF', 'm2 m-2', False],
+        'rcm'          : ['stomatal resistence', 's m-1', False],
+        'hresp'        : ['Soil heterotrophic respiration', 'g m-2 day-1', 'hr', False],
+        ####################
+        'nupt'         : ['Nitrogen uptake', 'g m-2 day-1', False],
+        'pupt'         : ['Phosphorus uptake', 'g m-2 day-1', False],
+        'csoil'        : ['Soil Organic Carbon', 'g m-2', False],
+        'org_n'        : ['Soil Organic Nitrogen', 'g m-2', False],
+        'org_p'        : ['Soil Organic Phosphorus', 'g m-2', False],
+        'inorg_n'      : ['Soil Inorganic Nitrogen', 'g m-2', False],
+        'inorg_p'      : ['Soil Inorganic Phosphorus', 'g m-2', False],
+        'sorbed_p'     : ['Soil Sorbed Phosphorus', 'g m-2', False],
+        'nmin'         : ['Soil Inorganic Nitrogen (solution)', 'g m-2', False],
+        'pmin'         : ['Soil Inorganic Phosphorus (solution)', 'g m-2', False],
+        'rm'           : ['maintenance respiration', 'kg m-2 year-1', False],
+        'rg'           : ['growth respiration', 'kg m-2 year-1', False],
+        'wue'          : ['water use efficiency', '1', False],
+        'vcmax'        : ['maximum RuBisCo activity', 'mol m-2 s-1', False],
+        'sla'          : ['specfic leaf area', 'm2 g-1', False],
+        'cue'          : ['Carbon use efficiency', '1', False],
+        'cawood'       : ['C in woody tissues', 'kg m-2', False],
+        'cfroot'       : ['C in fine roots', 'kg m-2', False],
+        'cleaf'        : ['C in leaves', 'kg m-2', False],
+        'cmass'        : ['total Carbon -Biomass', 'kg m-2', False],
+        'leaf_nolim'   : ['no lim. in leaf growth', 'Time fraction', False],
+        'leaf_lim_n'   : ['N lim. growth L', 'Time fraction', False],
+        'leaf_lim_p'   : ['P lim. growth L', 'Time fraction', False],
+        'leaf_colim_n' : ['colim N L', 'Time fraction', False],
+        'leaf_colim_p' : ['colim P L', 'Time fraction', False],
+        'leaf_colim_np': ['colim NP L', 'Time fraction', False],
+        'wood_nolim'   : ['no lim. in wood growth', 'Time fraction', False],
+        'wood_lim_n'   : ['N lim. growth W', 'Time fraction', False],
+        'wood_lim_p'   : ['P lim. growth W', 'Time fraction', False],
+        'wood_colim_n' : ['colim N W', 'Time fraction', False],
+        'wood_colim_p' : ['colim P W', 'Time fraction', False],
+        'wood_colim_np': ['colim NP W', 'Time fraction', False],
+        'root_nolim'   : ['no lim. in root growth', 'Time fraction', False],
+        'root_lim_n'   : ['N lim. growth R', 'Time fraction', False],
+        'root_lim_p'   : ['P lim. growth R', 'Time fraction', False],
+        'root_colim_n' : ['colim N R', 'Time fraction', False],
+        'root_colim_p' : ['colim P R', 'Time fraction', False],
+        'root_colim_np': ['colim NP R', 'Time fraction', False],
+        'upt_stratN0'  : ['passive N uptake', 'Time fraction', False],
+        'upt_stratN1'  : ['active N uptake via AM ROOT surface - nma', 'Time fraction', False],
+        'upt_stratN2'  : ['active N uptake via ECM ROOT surface - nme', 'Time fraction', False],
+        'upt_stratN3'  : ['active N uptake via AM surface - am', 'Time fraction', False],
+        'upt_stratN4'  : ['active N uptake via ECM surface - em', 'Time fraction', False],
+        'upt_stratN6'  : ['N uptake via ECM NITROGENASE activity - em0', 'Time fraction', False],
+        'upt_stratP0'  : ['passive P uptake', 'Time fraction', False],
+        'upt_stratP1'  : ['active P uptake via AM ROOT surface - nma', 'Time fraction', False],
+        'upt_stratP2'  : ['active P uptake via ECM ROOT surface - nme', 'Time fraction', False],
+        'upt_stratP3'  : ['active P uptake via AM surface - am', 'Time fraction', False],
+        'upt_stratP4'  : ['active P uptake via ECMM surface - em', 'Time fraction', False],
+        'upt_stratP5'  : ['P uptake via ROOT AM Ptase activity - ram-ap', 'Time fraction', False],
+        'upt_stratP6'  : ['P uptake via ROOT ECM Ptase activity - rem-ap', 'Time fraction', False],
+        'upt_stratP7'  : ['P uptake via AM Ptase activity - amap', 'Time fraction', False],
+        'upt_stratP8': ['P uptake via exudates activity - em0x', 'Time fraction', False],
+        'g1': ['G1 param - Stomatal Resistence model', 'hPA', False],
+        'resopfrac': ['Leaf resorpton fraction N & P', '%', False],
+        'tleaf': ['leaf C residence time', 'years', False],
+        'twood': ['wood C residence time', 'years', False],
+        'troot': ['fine root C residence time', 'years', False],
+        'aleaf': ['allocation coefficients for leaf', '1', False],
+        'awood': ['allocation coefficients for wood', '1', False],
+        'aroot': ['allocation coefficients for root', '1', False],
+        'c4': ['c4 photosynthesis pathway', '1', False],
+        'leaf_n2c': ['leaf N:C', 'g g-1', False],
+        'awood_n2c': ['wood tissues N:C', 'g g-1', False],
+        'froot_n2c': ['fine root N:C', 'g g-1', False],
+        'leaf_p2c': ['leaf P:C', 'g g-1', False],
+        'awood_p2c': ['wood tissues P:C', 'g g-1', False],
+        'froot_p2c': ['fine root P:C', 'g g-1', False],
+        'amp': ['Percentage of fine root colonized by AM', '%', False],
+        'pdia': ['NPP alocated to N fixers', 'fraction_of_npp', False],
+        'ls': ['Living Plant Life Strategies', '1']
+    }
+
+
+
+    
+    # Print Header
+    green = "\033[92m"
+    bold = "\033[1m"
+    reset = "\033[0m"
+    print(f"\n{green}╭──────────────────────────────────────────────╮")
+    print(f"│{reset}  {bold}🌿 CAETÊ · Output Post-Processing{reset}           {green}│")
+    print(f"╰──────────────────────────────────────────────╯{reset}\n")
+
+
+    # Automatically finds the outputs/ folder
+    outputs_path: Path | None = None
+    base_dir = Path(__file__).resolve().parent
+    max_levels = 5
+    for candidate in [base_dir, *list(base_dir.parents)[:max_levels]]:
+        candidate_outputs = candidate / "outputs"
+        if candidate_outputs.is_dir():
+            outputs_path = candidate_outputs
+            break
+
+    # If outputs/ folder was not found, user enters CAETÊ outputs/ path manually
+    if outputs_path is None:
+        manual_path = questionary.text("Could not find automatically CAETÊ outputs folder. Please enter CAETÊ output folder path:").ask()
+        if not manual_path:
+            raise FileNotFoundError("Could not find outputs/ folder!")
+        outputs_path = Path(manual_path).expanduser().resolve()
+        if not outputs_path.is_dir():
+            raise FileNotFoundError(f"Provided path is not a directory: {outputs_path}")
+        if outputs_path.name != "outputs":
+            raise FileNotFoundError(f"Invalid CAETÊ outputs/ folder: {outputs_path}")
+    else:
+        print(f"CAETÊ outputs path '{outputs_path}' was detected automatically!")
+
+    # In case of outputs/ folder contains more than one subfolder, user selects subfolder
+    subfolders = sorted([p for p in outputs_path.iterdir() if p.is_dir()], key=lambda p: p.name)
+    if len(subfolders) > 1:
+        selected_folder = questionary.select(
+            f"More than one CAETÊ output folder was found in {outputs_path}. Please select output folder to process:",
+            choices=[questionary.Choice(title=p.name, value=p) for p in subfolders],
+        ).ask()
+        if selected_folder is None:
+            raise SystemExit("Operation cancelled by user")
+        output_folder_path = selected_folder
+    elif len(subfolders) == 1:
+        output_folder_path = subfolders[0]
+    else:
+        output_folder_path = outputs_path
+
+    # Initialize CAETE Outputs
+    o = CAETEOutputs(output_folder_path = output_folder_path)
+
+    # ---------------------------------
+    # From now on, logger is available!
+    # ---------------------------------
+
+    # User select desired operation
+    op = questionary.select(
+        "Select operation",
+        choices=[
+            "Generate CSV daily for experiment results",
+            "Generate CSV daily for spinup results",
+            "Generate CSV area for experiment results",
+            "Generate netcdf files for some variables"
+        ]
+    ).ask()
+
+    selected_variables = None
+    selected_gridcells_ids = None
+
+    # When generating netcdfs, ask user for variable names to process
+    if op == "Generate netcdf files for some variables":
+        # User select netcdf variables to be generated
+        selected_variables = inquirer.fuzzy(
+            message="Type to filter and press TAB to select. You can select multiple variables!",
+            choices=[
+                Choice(value=k, name=f"{k:<12} | {v[0]} ({v[1]})")
+                for k, v in AVAILABLE_OUTPUT_VARIABLES.items()
+                if k in o.available_daily_variables
+            ],
+            multiselect=True,
+            validate=lambda result: len(result) > 0,
+            invalid_message="Select at least one variable."
+        ).execute()
+
+        if not selected_variables:
+            raise SystemExit("You need to specify at least 1 variable to process")
+    
+    # When generating CSVs, ask user for gridcells ids to process
+    else:
+        # In case there are more gridcells than N, just ask to select all of them
+        if len(o.gridcells) > 8:
+            select_all_gridcells = questionary.confirm(
+                f"There are {len(o.gridcells)} gridcells (too many to list). Select all?",
+                default=True
+            ).ask()
+            
+            if select_all_gridcells:
+                selected_gridcells_ids = list(o.gridcells)
+            else:
+                raise SystemExit("You need to specify at least 1 gridcell to process")
+        else:
+            def build_choice_gridcell(gridcell_id: str) -> questionary.Choice:
+                GRIDCELLs_ALIAS: dict[str, str] = {
+                    "gridcell186-239": "central",
+                    "gridcell183-257": "east",
+                    "gridcell188-213": "nort_west",
+                    "gridcell199-248": "south"
+                }
+                alias = GRIDCELLs_ALIAS.get(gridcell_id.strip().lower())
+                title = f"{gridcell_id} ({alias})" if alias else gridcell_id
+                return questionary.Choice(title=title, value=gridcell_id)
+                
+            selected_gridcells_ids = questionary.checkbox(
+                "Select gridcells:",
+                choices=[build_choice_gridcell(g) for g in o.gridcells],
+                validate=lambda selecionados: True if len(selecionados) > 0 else "Select at least 1 gridcell to process."
+            ).ask()
+
+            # selected_gridcells_ids = {str(g) for g in selected_gridcells_ids}
+            # Caso o usuário aperte Ctrl+C para cancelar o prompt, .ask() retorna None
+            if not selected_gridcells_ids:
+                raise SystemExit("You need to specify at least 1 gridcell to process")
+
+    logger.info("---------------------------------------------------")
+    logger.info(f"Operation: {op}")
+    if selected_gridcells_ids is not None:
+        if len(selected_gridcells_ids) <= 10:
+            logger.info(f"Gridcells: {selected_gridcells_ids}")
+        else:
+            logger.info(f"Gridcells: {len(selected_gridcells_ids)} selected (too many to list)")
+    if selected_variables is not None:
+        logger.info(f"Netcdf Variables: {selected_variables}")
+    logger.info("---------------------------------------------------\n")
+
+    if op == "Generate CSV daily for experiment results":
+        o.generate_csv_for_N_gridcells(
+            gridcells_ids = selected_gridcells_ids,
+            csv_type = "daily_experiment"
         )
-    )
-
-    # First essential argument = CAETE output path
-    parser.add_argument(
-        "--out_path",
-        required=True,
-        help="CAETÊ output full path to be processed",
-    )
-
-    # Create subcommands (csv ou netcdf)
-    subparsers = parser.add_subparsers(
-        dest="command",
-        required=True,
-        help="Choose operation (csv or netcdf)",
-    )
-
-    # --- OPTION 1: CSV ---
-    csv_parser = subparsers.add_parser(
-        "csv",
-        help="Generate CSV files for gridcells",
-    )
-    csv_parser.add_argument(
-        "--gridcells",
-        nargs="+",  # Allows more than 1 var separated by space
-        required=True,
-        help="List of gridcell ids (e.g., --gridcells gridcell176-218 gridcell177-220)",
-    )
-    csv_parser.add_argument(
-        "--csv_type",
-        required=True,
-        choices=["daily_experiment", "daily_spinup", "area_experiment"],
-        help="Type of CSV to generate",
-    )
-
-    # --- OPTION 2: NETCDF ---
-    nc_parser = subparsers.add_parser(
-        "netcdf",
-        help="Generate NetCDF files for specific variables",
-    )
-    nc_parser.add_argument(
-        "--vars",
-        nargs="+",  # Allows more than 1 var separated by space
-        required=True,
-        help="List of variables to export (e.g., --vars gpp npp evap)",
-    )
-
-    args = parser.parse_args()
-    output = CAETEOutputs(args.out_path)
-
-    # Execute option
-    if args.command == "csv":
-        output.generate_csv_for_N_gridcells(gridcells_ids = args.gridcells, csv_type = args.csv_type)
-    elif args.command == "netcdf":
-        output.generate_netcdf_for_N_variables(variables = args.vars)
-
+    elif op == "Generate CSV daily for spinup results":
+        o.generate_csv_for_N_gridcells(
+            gridcells_ids = selected_gridcells_ids,
+            csv_type = "daily_spinup"
+        )
+    elif op == "Generate CSV area for experiment results":
+        o.generate_csv_for_N_gridcells(
+            gridcells_ids = selected_gridcells_ids,
+            csv_type = "area_experiment"
+        )
+    elif op == "Generate netcdf files for some variables":
+        o.generate_netcdf_for_N_variables(variables = selected_variables)
 
 
 
 if __name__ == "__main__":
     main()
-
-    # python src/analyze_outputs/output_class.py --out_path /home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws netcdf --vars npp photo
-
-    # python src/analyze_outputs/output_class.py --out_path /home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws csv --gridcells gridcell176-218 gridcell177-220 --csv_type daily_experiment
-
-
+    
     # from output_class import CAETEOutputs
     # o = CAETEOutputs("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws")
     # # o = CAETEOutputs("/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500")
@@ -939,7 +1181,6 @@ if __name__ == "__main__":
     #     variables = ['npp', 'photo', 'emaxm']
     # )
 
-
     # p = pkz("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws/gridcell177-218/spin36.pkz")
     # print(p.column_names)
     # print(p.column_names_daily)
@@ -950,4 +1191,3 @@ if __name__ == "__main__":
     # df = p.read_area_df()
     # print(df.head())
     # print(df.tail())
-    
