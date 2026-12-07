@@ -52,7 +52,7 @@ def _parallel_executor(X: list,
 
 @staticmethod
 def _list_all_pkz_files_from_gridcell(gridcell_folderpath: Path):
-    
+
     """Function to list all pkz files from a gridcell folder."""
 
     # List all pkz files from a gridcell folder
@@ -70,9 +70,9 @@ def _list_all_pkz_files_from_gridcell(gridcell_folderpath: Path):
 def _list_experiment_or_spinup_pkz_files_from_gridcell(gridcell_folderpath: Path,
                                                        first_pkz_id__experiment: int = 36,
                                                        spinup_or_experiment: str = "experiment"):
-    
+
     """Function to list experiment pkzs or spinup pkzs filepaths."""
-    
+
     # Check spinup_or_experiment parameter
     if spinup_or_experiment not in ["spinup", "experiment"]:
         error_msg = f"Parameter 'spinup_or_experiment' must be 'spinup' or 'experiment'. Value = '{spinup_or_experiment}'. "
@@ -81,7 +81,7 @@ def _list_experiment_or_spinup_pkz_files_from_gridcell(gridcell_folderpath: Path
 
     # List all pkz files from a gridcell folder
     all_pkz_files = _list_all_pkz_files_from_gridcell(gridcell_folderpath)
-    
+
     # Separate pkz files into experiment and spinup
     pkzs_experiment_filenames = []
     pkzs_spinup_filenames = []
@@ -107,7 +107,7 @@ class pkz():
         self.pkz_filepath = Path(pkz_filepath)
 
         self.DATE_ORIGIN = "1860-01-01"
-         
+
         # Read pkz data
         self.data = load(self.pkz_filepath)
         if "sind" not in self.data or "area" not in self.data:
@@ -121,7 +121,7 @@ class pkz():
 
         # Get n_days (365 or 366) (number of rows)
         self.n_days = len(next(v for v in self.data.values() if hasattr(v, "__len__")))
-        
+
         # Get only column names with daily value
         self.column_names_daily = [
             k for k, v in self.data.items()
@@ -158,7 +158,7 @@ class pkz():
         #
         # Convert pkz_data to df
         #
-        
+
         # Get dates column
         start = pd.Timestamp(self.DATE_ORIGIN) + pd.Timedelta(days = sim_timedelta)
         dates = pd.date_range(start=start, periods=self.n_days, freq="D")
@@ -176,10 +176,10 @@ class pkz():
         # Add column with pkz filename
         # df["pkz_filepath"] = self.pkz_filepath.name
         df.insert(0, "pkz_filename", self.pkz_filepath.name)
-        
+
         # Set date as index
         df.index.name = "date"
-        
+
         # Sort by "pkz_filepath" and "date
         df = df.reset_index()
         df = df.sort_values(["pkz_filename", "date"]).set_index("date")
@@ -195,7 +195,7 @@ class pkz():
         #
         # Convert 'area' to df
         #
-        
+
         # Get dates column
         start = pd.Timestamp(self.DATE_ORIGIN) + pd.Timedelta(days = sim_timedelta)
         dates = pd.date_range(start=start, periods=self.n_days, freq="D")
@@ -226,10 +226,10 @@ class pkz():
         # Add column with pkz filename
         # df["pkz_filepath"] = self.pkz_filepath.name
         df.insert(0, "pkz_filename", self.pkz_filepath.name)
-        
+
         # Set date as index
         df.index.name = "date"
-        
+
         # Sort by "pkz_filepath" and "date
         df = df.reset_index()
         df = df.sort_values(["pkz_filename", "date"]).set_index("date")
@@ -242,14 +242,14 @@ class CAETEOutputs:
     def __init__(self,
                  output_folder_path,
                  startup_checking: bool = True):
-        
+
         self.output_folder_path = Path(output_folder_path).resolve()
         # Check if output folder exists and if it is a directory
         if not self.output_folder_path.exists():
             raise SystemExit(f"Output folder {output_folder_path} does not exist or format is incorrect!")
         if not self.output_folder_path.is_dir():
             raise SystemExit(f"Directory does not exist: {output_folder_path}")
-        
+
         # Post processing folder
         self.post_processing_folder_path = self.output_folder_path / "post_processing"
         self.post_processing_gridcells_folder_path = self.post_processing_folder_path / \
@@ -288,17 +288,17 @@ class CAETEOutputs:
         self.ESTIMATED_SIZE_FOR_DAILY_CSV_IN_BYTES = 17887656
         self.ESTIMATED_SIZE_FOR_AREA_CSV_IN_BYTES  = 637657983
         self.ESTIMATED_TIME_TO_GENERATE_CSVS_FOR_ONE_GRIDCELL_IN_S = 2.3
-        
+
         # Check valid CAETÊ output folder (must contain pls table, gridcell folders, etc)
         self._validate_caete_output_folder()
 
         # Create post processing folders
         self.post_processing_folder_path.mkdir(parents=True, exist_ok=True)
-        
+
         # self._gridcells_results_folder = "gridcell_results"
         # self._state_start_filename = "CAETE_STATE_START.pkz"
         # self._state_end_filename = "CAETE_STATE_END.pkz"
-        
+
         # Get all gridcells folder names
         self.gridcells = [
             p for p in os.listdir(self.output_folder_path)
@@ -324,7 +324,7 @@ class CAETEOutputs:
         self.pkzs_column_names = p.column_names
         self.available_daily_variables = p.column_names_daily
 
-        
+
         # TODO eu que defino pkzs_column_names_daily
 
     # ==========================================================
@@ -358,17 +358,17 @@ class CAETEOutputs:
                 return True
 
         raise FileNotFoundError(f"Folder '{self.output_folder_path}' is not a valid CAETÊ output folder!")
-        
+
     def _validate_gridcell_folders(self):
-        
+
         logger.info("Validating gridcell folders")
 
         # For each gridcell folders, check number of pkzs
         invalid_gridcell_folders = []
         for gridcell_id in tqdm(self.gridcells, unit="gridcell"):
-            
+
             gridcell_folderpath = self.output_folder_path / gridcell_id
-            
+
             # Check if gridcell folder is a directory
             if not gridcell_folderpath.is_dir():
                 raise SystemExit(f"Directory does not exist: {gridcell_folderpath}")
@@ -378,7 +378,7 @@ class CAETEOutputs:
 
             if len(all_pkz_files) != self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL:
                 invalid_gridcell_folders.append(gridcell_id)
-                
+
                 error_msg = f"Invalid gridcell folder '{gridcell_id}'! This folder should contain {self.NUMBER_OF_PKZ_FILES_PER_GRIDCELL} pkz files but it contains {len(all_pkz_files)}"
                 logger.error(error_msg)
 
@@ -388,7 +388,7 @@ class CAETEOutputs:
             raise ValueError(error_msg)
 
         return True
- 
+
     def _validate_pkzs_column_names(self):
 
         """Get column names from pkz files and check integrity."""
@@ -401,7 +401,7 @@ class CAETEOutputs:
         pkzs_filepaths_to_check = []
         for gridcell_id in self.gridcells:
             gridcell_folderpath = self.output_folder_path / gridcell_id
-            
+
             # Get all pkz files from gridcell
             all_pkzs_from_gridcell = _list_all_pkz_files_from_gridcell(gridcell_folderpath)
 
@@ -430,7 +430,7 @@ class CAETEOutputs:
         #
         # For each list of column names, check if they are equal
         #
-        
+
         # Get column names of first pkz file
         (first_pkz_filename, first_pkz_column_names), = column_names_for_all_pkzs[0].items()
 
@@ -448,7 +448,7 @@ class CAETEOutputs:
     # ==========================================================
     # Class utils functions
     # ==========================================================
-    
+
     def _build_path(self, gridcell_id, df_to_read: str, ext: str):
             filepath = None
             if df_to_read == "daily_experiment":
@@ -463,9 +463,9 @@ class CAETEOutputs:
                 filepath = self.post_processing_gridcells_folder_path / \
                     gridcell_id / \
                     f"area_experiment.{ext}"
-    
+
             return filepath
-    
+
     def _validate_gridcells_ids(self, gridcells_ids: list):
         invalid_gridcells_ids = []
         for gridcell_id in gridcells_ids:
@@ -509,7 +509,7 @@ class CAETEOutputs:
         # total_gb     = total     / (1024 ** 3)
         # used_gb      = used      / (1024 ** 3)
         free_GB = free / (1024**3)
-        
+
         # Check if estimated total size is greater than available disk space
         if (estimated_size_bytes > free):
             error_msg = f"Total estimated size for all CSV files ({estimated_size_GB:.2f}GB) are greater than the available disk space ({free_GB}GB)!"
@@ -529,20 +529,20 @@ class CAETEOutputs:
     # ==========================================================
     # Creates or read parquet files (gridcell daily or area df)
     # ==========================================================
-    
+
     def _get_df_parquet_or_generate_it_for_gridcell(self,
                                                     gridcell_id: str,
                                                     df_to_read: str,
                                                     silent: bool = False,
                                                     show_progress_bar: bool = True):
-        
+
         # Check df_to_read parameter
         PARAMETER_OPTIONS = ["daily_experiment", "daily_spinup", "area_experiment"]
         if df_to_read not in PARAMETER_OPTIONS:
             error_msg = f"Parameter 'df_to_read' must be {PARAMETER_OPTIONS}. Value = '{df_to_read}'. "
             logger.error(error_msg)
             raise ValueError(error_msg)
-                
+
         # Checks if parquet was already generated
         parquet_filepath = self._build_path(
             gridcell_id = gridcell_id,
@@ -554,7 +554,7 @@ class CAETEOutputs:
         if parquet_filepath.exists():
             if not silent:
                 logger.info(f"Parquet file {parquet_filepath.parent.name}/{parquet_filepath.name} already exists! Reading it...")
-            
+
             # Read parquet file
             df = pd.read_parquet(parquet_filepath)
 
@@ -622,12 +622,12 @@ class CAETEOutputs:
     # ==========================================================
     # Create CSV files
     # ==========================================================
-    
+
     def generate_csv_for_N_gridcells(self,
                                      gridcells_ids: list,
                                      csv_type: str,
                                      debug_console: Optional[bool] = False):
-    
+
         """Write daily CSV (experiment or spinup) for 1 or N gridcells."""
 
         # Check csv_type parameter
@@ -636,7 +636,7 @@ class CAETEOutputs:
             error_msg = f"Parameter 'csv_type' must be {PARAMETER_OPTIONS}. Value = '{csv_type}'. "
             logger.error(error_msg)
             raise ValueError(error_msg)
-        
+
         # Validate gridcells ids
         self._validate_gridcells_ids(gridcells_ids)
 
@@ -651,7 +651,7 @@ class CAETEOutputs:
         # if not self._check_estimated_time_and_space_with_user(estimated_size_for_all_gridcells_in_bytes, estimated_time_for_all_gridcells_in_s):
         #     return False
 
-        
+
         # Check already generated CSVs
         missing_gridcells_ids = []
         for gridcell_id in gridcells_ids:
@@ -665,7 +665,7 @@ class CAETEOutputs:
                 continue
             else:
                 missing_gridcells_ids.append(gridcell_id)
-        
+
         if len(missing_gridcells_ids) == 0:
             logger.success(f"All requested {csv_type} CSVs were already generated!")
             return True
@@ -673,7 +673,7 @@ class CAETEOutputs:
         # At this point, generates only CSVs for missing_gridcells_ids
 
         # TODO Estimate size and time!
-            
+
         logger.info(f"Generating {csv_type} CSV(s) for {len(missing_gridcells_ids)} gridcells...")
 
         for gridcell_id in missing_gridcells_ids:
@@ -693,7 +693,7 @@ class CAETEOutputs:
                 gridcell_id = gridcell_id,
                 df_to_read = csv_type
             )
-            
+
             # Save CSV
             df.to_csv(csv_filepath, index=True, encoding="utf-8")
             logger.success(f"CSV {csv_filepath.parent.name}/{csv_filepath.name} was saved!")
@@ -711,7 +711,7 @@ class CAETEOutputs:
     # ==========================================================
     # Methods to create netcdf files
     # ==========================================================
-    
+
     def _gridcell_id_to_latlon(self, gridcell_id: str):
         # # Check valid gridcell id
         # gridcell_id
@@ -741,7 +741,7 @@ class CAETEOutputs:
 
         # Check if all variable names are valid
         self._validate_available_netcdf_variables(variables)
-        
+
         # Creates netcdf folder if it does not exist
         self.post_processing_nc_files_folder_path.mkdir(parents=True, exist_ok=True)
 
@@ -752,7 +752,7 @@ class CAETEOutputs:
             if not var_nc_path.exists():
                 all_nc_already_generated = False
                 break
-        
+
         if all_nc_already_generated:
             logger.success("All required netcdf files were already generated! Skipping...")
             return True
@@ -761,7 +761,7 @@ class CAETEOutputs:
         # So it is necessary to generate daily experiment parquet files for all gridcells
 
         logger.info("Generating gridcells daily experiment .parquet files before build nc file(s)...")
-        
+
         # Generates parquet files for all gridcells
         for gridcell_id in tqdm(self.gridcells, desc=f"Generating daily experiment parquets", unit="gridcell"):
             self._get_df_parquet_or_generate_it_for_gridcell(
@@ -779,18 +779,18 @@ class CAETEOutputs:
         for var_name in variables:
             var_nc_filename = f"{var_name}.nc"
             var_nc_path = self.post_processing_nc_files_folder_path / var_nc_filename
-            
+
             # Skip if var nc was already generated
             if var_nc_path.exists():
                 logger.info(f"netcdf file {var_nc_path.name} was already generated. Skipping...")
                 continue
 
             logger.info(f"Generating netcdf file {var_nc_filename}...")
-            
+
             daily_df_per_gridcell = []
             lats_list, lons_list = [], []
             for gridcell_id in tqdm(self.gridcells, desc=f"Building {var_nc_filename}", unit="gridcell"):
-                
+
                 # Load df from .parquet file or creates it
                 df = self._get_df_parquet_or_generate_it_for_gridcell(
                     gridcell_id = gridcell_id,
@@ -863,12 +863,12 @@ class CAETEOutputs:
                     "dtype": "float64",
                 }
             }
-            
+
             # Overwrite nc file
             var_nc_path.unlink(missing_ok=True)
             ds.to_netcdf(var_nc_path, encoding=encoding)
             logger.success(f"netcdf file {var_nc_filename} was saved!")
-            
+
 
 
 
@@ -877,9 +877,9 @@ class CAETEOutputs:
 
         # Pra cada variável:
         #     Verifica se esse nc já foi gerado, vê as variáveis dele e vê quais variáveis vai gerar agora. Se for diferente, sobreescreve..
-        
+
         # Precisa dos csvs? Ou Lê diretamente dos pkzsz filtrando variáveis????
-        
+
 
 
 
@@ -1002,7 +1002,7 @@ def main() -> None:
 
 
 
-    
+
     # Print Header
     green = "\033[92m"
     bold = "\033[1m"
@@ -1088,7 +1088,7 @@ def main() -> None:
 
         if not selected_variables:
             raise SystemExit("You need to specify at least 1 variable to process")
-    
+
     # When generating CSVs, ask user for gridcells ids to process
     else:
         # In case there are more gridcells than N, just ask to select all of them
@@ -1097,7 +1097,7 @@ def main() -> None:
                 f"There are {len(o.gridcells)} gridcells (too many to list). Select all?",
                 default=True
             ).ask()
-            
+
             if select_all_gridcells:
                 selected_gridcells_ids = list(o.gridcells)
             else:
@@ -1113,7 +1113,7 @@ def main() -> None:
                 alias = GRIDCELLs_ALIAS.get(gridcell_id.strip().lower())
                 title = f"{gridcell_id} ({alias})" if alias else gridcell_id
                 return questionary.Choice(title=title, value=gridcell_id)
-                
+
             selected_gridcells_ids = questionary.checkbox(
                 "Select gridcells:",
                 choices=[build_choice_gridcell(g) for g in o.gridcells],
@@ -1158,7 +1158,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    
+
     # from output_class import CAETEOutputs
     # o = CAETEOutputs("/home/luanabeckerdaluz/git/CAETE/outputs/run_for_caete_ws")
     # # o = CAETEOutputs("/home/amazonfaceme/luanaluz/git/CAETE-bacia/outputs/HISTORICAL-RUN-OLD-500")
