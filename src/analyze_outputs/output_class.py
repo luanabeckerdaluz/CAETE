@@ -756,6 +756,8 @@ class CAETEOutputs:
             Variables to extract (e.g. ['npp', 'photo', ...]).
         """
 
+        # TODO set NO_DATA = [-9999.0, -9999.0]
+
         # Check if all variable names are valid
         self._validate_available_netcdf_variables(variables)
 

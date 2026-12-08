@@ -47,20 +47,6 @@ NO_DATA = [-9999.0, -9999.0]
 # GLOBAL
 out_ext = ".pkz"
 npls = gp.npls
-runplotp = False
-
-# while True:
-#     maskp = input("THREE MASK OPTIONS: AMAZON BIOME (a); PAN-AMAZON (b) OR PLOT RUN (c): ")
-#     if maskp == 'b':
-#         mask = np.load("../input/mask/mask_raisg-360-720.npy")
-#         break
-#     if maskp == 'a':
-#         mask = np.load("../input/mask/mask_BIOMA.npy")
-#         break
-#     if maskp == 'c':
-#         mask = np.load("../input/mask/mask_raisg-360-720.npy")
-#         runplotp = True
-#         break
 
 
 
@@ -68,34 +54,6 @@ project_root = Path(__file__).resolve().parents[1]
 mask_path = project_root / "input" / "mask" / "mask_raisg-360-720.npy"
 mask = np.load(mask_path)
 
-
-while True:
-    # version_allom = input('Which version? (1: allom/2: nutri_cycle/3: allom + nutri_cycle) ')
-    version_allom = "3"
-
-    # allom: allometric version (run_caete_allom)
-    # allom_nutri: allometric version with the nutrient cycle on
-    allom_nutri = False
-
-    if version_allom == '1':
-        allom = True
-        # print('')
-        # print('You are using the version considering allometry constraints without nutrient cycle')
-        # print('')
-        break
-    if version_allom == '2':
-        allom = False
-        # print('')
-        # print('You are using the version with fix proportion to allocation and considering nutrient cycle')
-        # print('')
-        break
-    if version_allom == '3':
-        allom = True
-        allom_nutri = True
-        # print('')
-        # print('You are using the version considering allometry constraints and nutrient cycle')
-        # print('')
-        break
 
 
 Pan_Amazon_RECTANGLE = "y = 160:221 x = 201:272"

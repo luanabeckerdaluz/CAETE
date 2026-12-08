@@ -66,13 +66,9 @@ import multiprocessing as mp
 from pathlib import Path
 from random import shuffle
 import joblib
-from netCDF4 import Dataset
 import numpy as np
-import caete
-from caete import grd, mask, npls, print_progress, rbrk, allom, allom_nutri
+from caete import grd, npls, rbrk
 import plsgen as pls
-import ast
-import re
 from tqdm import tqdm
 import math
 import time
@@ -85,90 +81,12 @@ from functools import partial
 
 
 
-# if sombrero:
-#     clim_list = ["HISTORICAL-RUN",
-#                  "GFDL-ESM2M",
-#                  "HadGEM2-ES",
-#                  "IPSL-CM5A-LR",
-#                  "MIROC5"]
-
-#     # Select the location of input climate and soil data (for each grid cell )
-#     CLIM_DATA_str = """
-#         You have the option to run any of the historical climatologies:
-
-#         HISTORICAL-RUN   1
-#         GFDL-ESM2M       2
-#         HadGEM2-ES       3
-#         IPSL-CM5A-LR     4
-#         MIROC5           5
-
-#         Choose one:     _"""
-#     while True:
-#         climatology = input(CLIM_DATA_str)
-#         if climatology in ['1', '2', '3', '4', '5']:
-#             climatology = int(climatology)
-#             outf = clim_list[climatology - 1]
-#             break
-#         else:
-#             pass
-#     # SELECT MODEL -HISTORICAL SPINUP + RUN
-#     s_data = Path("/home/amazonfaceme/shared_data").resolve()
-#     model_root = Path(os.path.join(s_data, Path(outf)))
-#     dump_folder = Path(f'../outputs/{outf}').resolve()
-#     if climatology == 1:
-#         clim_metadata = Path(os.path.join(s_data, model_root,
-#                                           "ISIMIP_HISTORICAL_METADATA.pbz2"))
-#         input_path = model_root
-#         with bz2.BZ2File(clim_metadata, mode='r') as fh:
-#             clim_metadata = pkl.load(fh)
-
-#         stime = copy.deepcopy(clim_metadata[0])
-#         del clim_metadata
-#         # # open co2 data
-#         with open(os.path.join(s_data, "co2/historical_CO2_annual_1765_2018.txt")) as fh:
-#             co2_data = fh.readlines()
-#         run_breaks = rbrk[0]
-#         rbrk_index = 0
-#         # save the attributes table to the HISTORICAL OBSERVED RUN - It will be used in all other experiments
-#         pls_table = pls.table_gen(npls, dump_folder)
-
-#     else:
-#         clim_and_soil_data = Path(os.path.join(model_root, Path("historical")))
-#         clim_metadata = Path(os.path.join(
-#             clim_and_soil_data, f"{outf}-historical_METADATA.pbz2"))
-#         with bz2.BZ2File(clim_metadata, mode='r') as fh:
-#             clim_metadata = pkl.load(fh)
-
-#         stime = copy.deepcopy(clim_metadata[0])
-#         del clim_metadata
-#         input_path = clim_and_soil_data
-#         # open co2 data
-#         with open(os.path.join(model_root, f"co2-{outf}-historical.txt")) as fh:
-#             co2_data = fh.readlines()
-#         run_breaks = rbrk[1]
-#         rbrk_index = 1
-
-
-
-
-
-
-
-
-# def chunks(lst, chunck_size):
-#     shuffle(lst)
-#     """Yield successive n-sized chunks from lst."""
-#     for i in range(0, len(lst), chunck_size):
-#         yield lst[i:i + chunck_size]
-
-
- 
 
 project_root = Path(__file__).resolve().parents[1]
 
 
 def ask_gridcells(run_name):
-    PRE_DEFINED_REGIONS = [
+    pre_defined_regions = [
         "Amazon Biome region",
         "Pan-amazon region",
         "gridcell186-239 - central",
@@ -179,7 +97,7 @@ def ask_gridcells(run_name):
 
     selected_regions = questionary.checkbox(
         "Select region:",
-        choices=[g for g in PRE_DEFINED_REGIONS],
+        choices=[g for g in pre_defined_regions],
         validate=lambda selecionados: True if len(selecionados) > 0 else "Select at least 1 region to process."
     ).ask()
 
@@ -241,47 +159,110 @@ def ask_estimated_time(number_of_gridcells: int):
     if not confirm:
         raise SystemExit("Execution aborted.")
 
-def ask_sombrero():
-    use_different_inputs = questionary.confirm(
-        f"Use input data different from HISTORICAL-RUN? (Available only for Sombrero)",
-        default=True
-    ).ask()
+def ask_input_data():
+    
+    #
+    # Check if user are running on Sombrero. Then set variables:
+    #   'co2_filepath'
+    #   'pbz2_inputs_folder_path'
+    #   'clim_metadata_filepath'
+    #   'run_breaks'
+    #
 
-    if use_different_inputs:
-        # Test if user are on Sombrero
-        is_sombrero = os.uname().nodename.split(".")[0] == "sombrero"
+    co2_filepath = None
+    pbz2_inputs_folder_path = None
+    clim_metadata_filepath = None
+    run_breaks = None
 
-        # User selects different climatologies
-        CLIMATOLOGIES = [
+    hostname = os.uname().nodename.split(".")[0]
+    
+    if hostname == "sombrero":
+        sombrero_input_data_path = Path("/home/amazonfaceme/shared_data/").resolve()
+        logger.debug(f"You are running CAETÊ on Sombrero! Using climatology input data from '{sombrero_input_data_path}' folder!")
+        
+        # Check if sombrero input data exists
+        if not sombrero_input_data_path.exists():
+            raise FileNotFoundError(f"Sombrero input folder '{sombrero_input_data_path}' not found!")
+
+        # User choose climatology
+        climatologies = [
+            "HISTORICAL-RUN",
             "GFDL-ESM2M",
             "HadGEM2-ES",
             "IPSL-CM5A-LR",
             "MIROC5"
         ]
+        # Check if climatologies folders exists
+        for climatology_folder in climatologies:
+            climatology_path = sombrero_input_data_path / climatology_folder
+            if not climatology_path.exists():
+                raise FileNotFoundError(f"Sombrero climatology folder '{climatology_path}' is not available! Please contact support.")
+        # Ask climatology
         climatology = questionary.select(
-            "  Select climatology:",
-            choices=[c for c in CLIMATOLOGIES]
+            "Sombrero contains different climatologies! Please choose one:",
+            choices=[c for c in climatologies]
         ).ask()
-
         if not climatology:
-            raise SystemExit("You need to specify at least 1 region to run CAETÊ.")
+            raise SystemExit("You need to select a climatology.")
 
+        # Now we can access climatology data
+        climatology_input_path = sombrero_input_data_path / climatology
+        
+        # Set variables based on climatology
+        if climatology == "HISTORICAL-RUN":
+            co2_filepath = sombrero_input_data_path / "co2" / "historical_CO2_annual_1765_2018.txt"
+            pbz2_inputs_folder_path = climatology_input_path
+            clim_metadata_filepath = pbz2_inputs_folder_path / "ISIMIP_HISTORICAL_METADATA.pbz2"
+            run_breaks = rbrk[0]
+        else:
+            co2_filepath = climatology_input_path / f"co2-{climatology}-historical.txt"
+            pbz2_inputs_folder_path = climatology_input_path / "historical"
+            clim_metadata_filepath = pbz2_inputs_folder_path / f"{climatology}-historical_METADATA.pbz2"
+            run_breaks = rbrk[1]
+    else:
+        local_inputs_path = project_root / "input"
+        logger.debug(f"Using local climatology input data from '{local_inputs_path}' folder!")
+        
+        co2_filepath = local_inputs_path / "co2" / "historical_CO2_annual_1765_2018.txt"
+        pbz2_inputs_folder_path = local_inputs_path / "HISTORICAL-RUN"
+        clim_metadata_filepath = pbz2_inputs_folder_path / "ISIMIP_HISTORICAL_METADATA.pbz2"
+        run_breaks = rbrk[0]
 
-    #  run any of the historical climatologies:
+    #
+    # Read stime, co2 data and soil data
+    #
 
-#         HISTORICAL-RUN   1
-#         GFDL-ESM2M       2
-#         HadGEM2-ES       3
-#         IPSL-CM5A-LR     4
-#         MIROC5           5
+    # Read stime from metadata
+    if not pbz2_inputs_folder_path.exists():
+        raise FileNotFoundError(f"Input folder not found: {pbz2_inputs_folder_path}")
+    if not clim_metadata_filepath.exists():
+        raise FileNotFoundError(f"Metadata file not found: {clim_metadata_filepath}")
+    with bz2.BZ2File(clim_metadata_filepath, mode="r") as fh:
+        clim_metadata = pkl.load(fh)
+    stime = copy.deepcopy(clim_metadata[0])
+    del clim_metadata
 
+    # Read co2 data
+    if not co2_filepath.exists():
+        raise FileNotFoundError(f"CO2 file not found: {co2_filepath}")
+    with open(co2_filepath) as fh:
+        co2_data = fh.readlines()
 
-    return use_different_inputs
-
-
-
-
-
+    # Read soil and hydraulics inputs
+    tsoil = tuple(
+        np.load(project_root / "input" / "soil" / f"{n}.npy")
+        for n in ("ws", "fc", "wp")
+    )
+    ssoil = tuple(
+        np.load(project_root / "input" / "soil" / f"{n}.npy")
+        for n in ("sws", "sfc", "swp")
+    )
+    hsoil = tuple(
+        np.load(project_root / "input" / "hydra" / f"{n}.npy")
+        for n in ("theta_sat", "psi_sat", "soil_text")
+    )
+        
+    return tsoil, ssoil, hsoil, stime, co2_data, pbz2_inputs_folder_path, run_breaks
 
 def ask_run_name():
 
@@ -312,7 +293,20 @@ def ask_caete_version() -> str:
     if not version:
         raise SystemExit("You need to choose a CAETÊ version.")
 
-    return version
+    # Set allom and allom_nutri based on version
+    allom = None
+    allom_nutri = None
+    if version == "allom":
+        allom = True
+        allom_nutri = False
+    elif version == "nutry cycle":
+        allom = False
+        allom_nutri = False
+    elif version == "allom + nutry_cycle":
+        allom = True
+        allom_nutri = True
+
+    return version, allom, allom_nutri
 
 def ask_use_existing_pls_table():
     pls_table_path = None
@@ -353,17 +347,22 @@ def ask_use_existing_pls_table():
 
     return pls_table
 
-def _apply_soil_spinup(grid: grd) -> grd:
+def _apply_soil_spinup(grid: grd, start_date: str = '19790101',
+                       end_date: str = '19830101') -> grd:
+    
     """pre-spinup use some outputs of daily budget (water, litter C, N and P) to start soil organic pools"""
+    
     w, ll, cwd, rl, lnc = grid.bdg_spinup(
-        start_date = "19790101", end_date = "19830101")
+        start_date = start_date, end_date = end_date)
+    
     grid.sdc_spinup(w, ll, cwd, rl, lnc)
+    
     return grid
 
-def _apply_start_gridcells(grid: grd, pbz2_inputs_path, stime, co2_data,
+def _apply_start_gridcells(grid: grd, pbz2_inputs_folder_path, stime, co2_data,
                            pls_table, tsoil, ssoil, hsoil) -> grd:
     grid.init_caete_dyn(
-        input_fpath = pbz2_inputs_path,
+        input_fpath = pbz2_inputs_folder_path,
         stime_i = stime,
         co2 = co2_data,
         pls_table = pls_table,
@@ -372,26 +371,39 @@ def _apply_start_gridcells(grid: grd, pbz2_inputs_path, stime, co2_data,
         hsoil = hsoil
     )
     
-def _apply_main_spinup_1(grid: grd, allom: bool) -> grd:
+def _apply_main_spinup_1(grid: grd, allom: bool, start_date: str = '19790101',
+                         end_date: str = '19891231', loops: int = 5,
+                         fix_co2_year: str = '1980', save_pkzs: bool = False) -> grd:
+    
+    """Runs spinup for each gridcell with no nutry cycle and no light competition"""
+    
     if allom:
-        grid.run_caete_allom('19790101','19891231', spinup=5, 
-                   fix_co2='1980', save=False, nutri_cycle=False,
-                   light_competition=False) # SEM competição no spin-up 1
+        grid.run_caete_allom(start_date, end_date, spinup=loops, 
+                   fix_co2=fix_co2_year, save=save_pkzs, nutri_cycle=False,
+                   light_competition=False)
     else:
-        grid.run_caete('19790101', '19891231', spinup=5, 
-                   fix_co2='1980', save=False, nutri_cycle=False,
-                   light_competition=False) # SEM competição no spin-up 1
+        grid.run_caete(start_date, end_date, spinup=loops, 
+                   fix_co2=fix_co2_year, save=save_pkzs, nutri_cycle=False,
+                   light_competition=False)
     return grid
 
-def _apply_main_spinup_2(grid: grd, allom: bool, allom_nutri: bool) -> grd:
+def _apply_main_spinup_2(grid: grd, allom: bool, allom_nutri: bool,
+                         start_date: str = '19790101', end_date: str = '19891231',
+                         loops: int = 35, fix_co2_year: str = '1980',
+                         save_pkzs: bool = True) -> grd:
+    
+    """Runs main spinup 2 for each gridcell with light competition. Nutrient cycle on from this spinup onwards when allom_nutri (option 3), as in the classic version: the first spinup has no limitation"""
+    
     if allom:
-        # nutrient cycle on from this spinup onwards when allom_nutri (option 3),
-        # as in the classic version: the first spinup (apply_fun) has no limitation
-        grid.run_caete_allom('19790101', '19891231', spinup=35,
-                   fix_co2='1980', save=True, nutri_cycle=allom_nutri) # COM competição no spin-up 1
+        grid.run_caete_allom(start_date, end_date, spinup=loops, fix_co2=fix_co2_year,
+                            save=save_pkzs, nutri_cycle=allom_nutri,
+                            light_competition=True)
     else:
-        grid.run_caete('19790101', '19891231', spinup=35,
-                   fix_co2='1980', save=False)
+        grid.run_caete(start_date, end_date, spinup=loops,
+                   fix_co2=fix_co2_year, save=save_pkzs)
+        
+        # TODO nutry_cycle? light_competition?
+
     return grid
 
 def _apply_run_experiment(grid: grd, allom: bool, allom_nutri: bool, brk:list) -> grd:
@@ -407,8 +419,7 @@ def zip_gridtime(grd_pool, interval):
         res.append((j, interval[i % len(interval)]))
     return res
 
-def _apply_func_to_gridcell_objs(gridcell_objs: list, func, description: str):
-    logger.info(f"Running {description}...")
+def _apply_func_to_gridcell_objs(gridcell_objs: list, func):
     t0 = time.perf_counter()
 
     if len(gridcell_objs) > 1:
@@ -418,7 +429,8 @@ def _apply_func_to_gridcell_objs(gridcell_objs: list, func, description: str):
     else:
         gridcell_objs = list(map(func, gridcell_objs))
 
-    logger.success(f"Execution of {description} finished after {time.perf_counter() - t0:.4f} seconds")
+    elapsed_time = time.perf_counter() - t0
+    return elapsed_time
 
 def save_model_state(gridcells_objects: list, state_pkz_path: Path):
     with open(state_pkz_path, 'wb') as fh2:
@@ -434,11 +446,109 @@ def create_pls_table(npls, run_outputs_path):
 
     return pls_table
 
+def run_main_spinup_1(gridcell_objs: list[grd], allom: bool, start_date: str = '19790101',
+                         end_date: str = '19891231', loops: int = 5,
+                         fix_co2_year: str = '1980', save_pkzs: bool = False) -> list:
+    
+    logger.info("Running main spinup 1...")
+    
+    elapsed_time = _apply_func_to_gridcell_objs(
+        gridcell_objs = gridcell_objs,
+        func = partial(
+            _apply_main_spinup_1,
+            allom = allom,
+            start_date = start_date,
+            end_date = end_date,
+            loops = loops,
+            fix_co2_year = fix_co2_year,
+            save_pkzs = save_pkzs
+        )
+    )
+
+    logger.success(f"Execution of main spinup 1 finished after {elapsed_time:.4f} seconds")
+
+def run_main_spinup_2(gridcell_objs: list[grd], allom: bool, allom_nutri: bool,
+                      start_date: str = '19790101', end_date: str = '19891231',
+                      loops: int = 35, fix_co2_year: str = '1980',
+                      save_pkzs: bool = True) -> list:
+
+    logger.info("Running main spinup 2...")
+        
+    elapsed_time = _apply_func_to_gridcell_objs(
+        gridcell_objs = gridcell_objs,
+        func = partial(
+            _apply_main_spinup_2,
+            allom = allom,
+            allom_nutri = allom_nutri,
+            start_date = start_date,
+            end_date = end_date,
+            loops = loops,
+            fix_co2_year = fix_co2_year,
+            save_pkzs = save_pkzs
+        )
+    )
+
+    logger.success(f"Execution of main spinup 2 finished after {elapsed_time:.4f} seconds")
+
+def run_soil_spinup(gridcell_objs: list[grd], start_date: str = '19790101',
+                    end_date: str = '19830101') -> list:
+    
+    logger.info("Running main spinup 2...")
+    
+    elapsed_time = _apply_func_to_gridcell_objs(
+        gridcell_objs = gridcell_objs,
+        func = partial(
+            _apply_soil_spinup,
+            start_date = start_date,
+            end_date = end_date
+        )
+    )
+
+    logger.success(f"Execution of main spinup 2 finished after {elapsed_time:.4f} seconds")
+
+def start_gridcells_objects(gridcell_objs: list[grd], pbz2_inputs_folder_path, stime,
+                            co2_data, pls_table, tsoil, ssoil, hsoil) -> list:
+
+    logger.info("Starting gridcells objects...")
+    
+    elapsed_time = _apply_func_to_gridcell_objs(
+        gridcell_objs = gridcell_objs,
+        func = partial(
+            _apply_start_gridcells,
+            pbz2_inputs_folder_path = pbz2_inputs_folder_path,
+            stime = stime,
+            co2_data = co2_data,
+            pls_table = pls_table,
+            tsoil = tsoil,
+            ssoil = ssoil,
+            hsoil = hsoil
+        )
+    )
+
+    logger.success(f"Gridcells objects were started successfully after {elapsed_time:.4f} seconds")
+
+def setup_logger(logfile_path: Path):
+    # Setup logger format
+    log_format = (
+        "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
+        # "<cyan>{function}</cyan> - "
+        "<level>{message}</level>"
+    )
+
+    # Remove default handler to avoid duplicated logs
+    logger.remove()
+
+    # Set logger for console (terminal) with colors
+    logger.add(sys.stderr, format=log_format, colorize=True, level="DEBUG")
+
+    # Set logger for file (without colors)
+    logger.add(logfile_path, format=log_format, colorize=False, mode="w", level="DEBUG")
+
+
 
 
 
 def main():
-
 
     # Print Header
     green = "\033[92m"
@@ -447,38 +557,23 @@ def main():
     print(f"\n{green}╭────────────────────────────╮")
     print(f"│{reset}  {bold}     🌿 CAETÊ Model{reset}       {green}│")
     print(f"╰────────────────────────────╯{reset}\n")
-
     print(f"Number of compiled PLSs (Plant Life Strategies): {gp.npls}")
 
-    # ---------------------
-    # Run name
-    # ---------------------
-    
+
+    # Ask run name
     run_name = ask_run_name()
+
+
+    # Create outputs folder
     run_outputs_path = project_root / "outputs" / run_name
-    run_outputs_path.mkdir(parents=True, exist_ok=True)
     if run_outputs_path.exists():
         raise ValueError(f"Folder '{run_outputs_path}' already exists. Please delete it or set a new run name!")
+    else:
+        run_outputs_path.mkdir(parents=True, exist_ok=True)
 
-    
-    # ---------------------
-    # Setup logger
-    # ---------------------
 
     # Setup logger
-    logfile_name = run_outputs_path / "runtime.log"
-    log_format = (
-        "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
-        # "<cyan>{function}</cyan> - "
-        "<level>{message}</level>"
-    )
-    # Remove default handler to avoid duplicated logs
-    logger.remove()
-    # Set logger for console (terminal) with colors
-    logger.add(sys.stderr, format=log_format, colorize=True, level="DEBUG")
-    # Set logger for file (without colors)
-    logger.add(logfile_name, format=log_format, colorize=False, mode="a", level="DEBUG")
-
+    setup_logger(logfile_path = run_outputs_path / "runtime.log")
 
 
 
@@ -524,194 +619,118 @@ def main():
 
 
     
-    # ---------------------
-    # Ask input parameters
-    # ---------------------
-    
-    version = ask_caete_version()
-    allom = None
-    allom_nutri = None
-    if version == "allom":
-        allom_nutri = None
-    elif version == "nutry cycle":
-        allom_nutri = None
-    elif version == "allom + nutry_cycle":
-        allom_nutri = None
+    # Ask CAETÊ version
+    version, allom, allom_nutri = ask_caete_version()
 
-    # ----------------------
+
     # Ask region / gridcells
-    # ----------------------
-
     gridcell_objs = ask_gridcells(run_name)
 
-    # # Or define it manually
+    #
+    # # Otherwise you can define it manually!
+    #
     # gridcell_objs = [grd(239, 186, run_name), grd(240, 188, run_name)]
-    
-
-    # ---------------------
-    # Read inputs
-    # ---------------------
-
-    sombrero = ask_sombrero()
-
-    # Set CAETÊ input folder
-    inputs_path = project_root / "input"
-    pbz2_inputs_path = inputs_path / "HISTORICAL-RUN"
-    if sombrero:
-        pbz2_inputs_path = Path("/home/amazonfaceme/shared_data/HISTORICAL-RUN").resolve()
-
-    # Read stime from metadata
-    with bz2.BZ2File(pbz2_inputs_path / "ISIMIP_HISTORICAL_METADATA.pbz2", mode='r') as fh:
-        clim_metadata = pkl.load(fh)
-    stime = copy.deepcopy(clim_metadata[0])
-    del clim_metadata
-
-    with open(file = inputs_path / "co2" / "historical_CO2_annual_1765_2018.txt", encoding="utf-8") as fh:
-        co2_data = fh.readlines()
+    #
 
 
+    # Read input data from local or sombrero (different climatologies)
+    tsoil, ssoil, hsoil, stime, co2_data, pbz2_inputs_folder_path, run_breaks = ask_input_data()
 
 
+    # # -------------------------------------
+    # # Check if input data are available for
+    # # allgridcells and start and end dates
+    # # -------------------------------------
     # TODO Checa se existe input data pra cada grid
     # TODO Pra cada pbz2, checa se tem dados antigos
     # TODO Check input data se são válidos e pega as datas e variaǘeis que tem disponível pra cada pbz2...
+    # check_climatology_inputs_for_gridcells_and_dates(gridcell_objs, )
 
 
-
-    # ---------------------
-    # Read soil inputs
-    # ---------------------
-
-    # Soil and hydraulics (same files used in model_driver.py)
-    tsoil = tuple(
-        np.load(project_root / "input" / "soil" / f"{n}.npy")
-        for n in ("ws", "fc", "wp")
-    )
-    ssoil = tuple(
-        np.load(project_root / "input" / "soil" / f"{n}.npy")
-        for n in ("sws", "sfc", "swp")
-    )
-    hsoil = tuple(
-        np.load(project_root / "input" / "hydra" / f"{n}.npy")
-        for n in ("theta_sat", "psi_sat", "soil_text")
-    )
-
-    # --------------------------
-    # Write stime
-    # --------------------------
-
-    rbrk_index = 1 if sombrero else 0
-    with open(run_outputs_path / "stime.txt", mode="w", encoding="utf-8") as fh:
-        fh.writelines([
-            f"{stime['units']}\n",
-            f"{stime['calendar']}\n",
-            f"{rbrk_index}\n"
-        ])
-
-    
-    # --------------------------
-    # Try to load PLS table
-    # --------------------------
-
+    # Try to load existing PLS table
     pls_table = ask_use_existing_pls_table()
-    
-    # --------------------------
-    # Init CAETE Run
-    # --------------------------
 
+
+    # Confirm estimated execution time
     ask_estimated_time(len(gridcell_objs))
 
+
+    # Print CAETÊ parameters
     logger.debug("Running CAETÊ with parameters:")
     logger.debug(f"  Run name: '{run_name}'")
     logger.debug(f"  Output folder path: '{run_outputs_path}'")
     logger.debug(f"  Number of PLSs: {npls}")
-    logger.debug(f"  Climate inputs folder path: '{pbz2_inputs_path}'")
+    logger.debug(f"  Climate inputs folder path: '{pbz2_inputs_folder_path}'")
     logger.debug(f"  CAETÊ version: {version}")
-    logger.debug(f"  Sombrero: {sombrero}")
-    logger.debug(f"  Gridcells: {[x.xyname for x in gridcell_objs]}")
+    if len(gridcell_objs) > 10:
+        logger.debug(f"  Gridcells: {len(gridcell_objs)} (too many to list)")
+    else:
+        logger.debug(f"  Gridcells: {[x.xyname for x in gridcell_objs]}")
 
-    # ------------------------------
+
     # If necessary, create PLS table
-    # ------------------------------
-
     if pls_table is None:
         pls_table = create_pls_table(npls, run_outputs_path)
-    
-    # ----------------------
+
+
     # Start gridcell objects
-    # ----------------------
-    
-    _apply_func_to_gridcell_objs(
-        description = "gridcells starting",
+    start_gridcells_objects(
         gridcell_objs = gridcell_objs,
-        func = partial(
-            _apply_start_gridcells,
-            pbz2_inputs_path = pbz2_inputs_path,
-            stime = stime,
-            co2_data = co2_data,
-            pls_table = pls_table,
-            tsoil = tsoil,
-            ssoil = ssoil,
-            hsoil = hsoil
-        )
-    )
-        
-    # ---------------------
-    # Soil spinup 
-    # ---------------------
-
-    _apply_func_to_gridcell_objs(
-        description = "soil spinup",
-        gridcell_objs = gridcell_objs,
-        func = _apply_soil_spinup
+        pbz2_inputs_folder_path = pbz2_inputs_folder_path,
+        stime = stime,
+        co2_data = co2_data,
+        pls_table = pls_table,
+        tsoil = tsoil,
+        ssoil = ssoil,
+        hsoil = hsoil
     )
 
-    # ---------------------
+
+    # Soil spinup
+    run_soil_spinup(
+        gridcell_objs = gridcell_objs,
+        start_date = '19790101',
+        end_date = '19830101'
+    )
+
+
     # Main spinup 1
-    # ---------------------
-
-    _apply_func_to_gridcell_objs(
-        description = "soil spinup",
+    run_main_spinup_1(
         gridcell_objs = gridcell_objs,
-        func = partial(
-            _apply_main_spinup_1,
-            allom = allom
-        )
+        allom = allom,
+        start_date = '19790101',
+        end_date = '19891231',
+        loops = 5,
+        fix_co2_year = '1980',
+        save_pkzs = False
     )
 
-    # ---------------------
+
     # Main spinup 2
-    # ---------------------
-
-    _apply_func_to_gridcell_objs(
-        description = "main spinup run 2",
+    run_main_spinup_2(
         gridcell_objs = gridcell_objs,
-        func = partial(
-            _apply_main_spinup_2,
-            allom = allom,
-            allom_nutri = allom_nutri
-        )
+        allom = allom,
+        allom_nutri = allom_nutri,
+        start_date = '19790101',
+        end_date = '19891231',
+        loops = 35,
+        fix_co2_year = '1980',
+        save_pkzs = True
     )
 
-    # --------------------------------
-    # Save state before run experiment
-    # --------------------------------
 
+    # Save state after spinup
     save_model_state(
         gridcells_objects = gridcell_objs,
         state_pkz_path = run_outputs_path / "CAETE_STATE_START.pkz"
     )
 
 
-    # ---------------------
     # Run experiment
-    # ---------------------
-    
-    for i, brk in enumerate(run_breaks):
-        logger.info(f"Applying model to the interval {brk[0]}-{brk[1]}")
+    for brk in run_breaks:
+        logger.info(f"Running experiment for interval {brk[0]}-{brk[1]}")
         # gridcell_objs = zip_gridtime(gridcell_objs, (brk,))
         _apply_func_to_gridcell_objs(
-            description = "experiment",
             gridcell_objs = gridcell_objs,
             func = partial(
                 _apply_run_experiment,
@@ -721,10 +740,8 @@ def main():
             )
         )
 
-    # --------------------------------
-    # Save state after run experiment
-    # --------------------------------
 
+    # Save state after run transient
     save_model_state(
         gridcells_objects = gridcell_objs,
         state_pkz_path = run_outputs_path / "CAETE_STATE_END.pkz"
