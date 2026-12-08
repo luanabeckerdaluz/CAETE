@@ -1136,8 +1136,6 @@ def main() -> None:
                 validate=lambda selecionados: True if len(selecionados) > 0 else "Select at least 1 gridcell to process."
             ).ask()
 
-            # selected_gridcells_ids = {str(g) for g in selected_gridcells_ids}
-            # Caso o usuário aperte Ctrl+C para cancelar o prompt, .ask() retorna None
             if not selected_gridcells_ids:
                 raise SystemExit("You need to specify at least 1 gridcell to process")
 

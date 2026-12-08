@@ -43,27 +43,32 @@ from caete_module import photo as m
 from caete_module import soil_dec
 
 NO_DATA = [-9999.0, -9999.0]
-print(f"RUNNING CAETÊ with {gp.npls} Plant Life Strategies")
+# print(f"RUNNING CAETÊ with {gp.npls} Plant Life Strategies")
 # GLOBAL
 out_ext = ".pkz"
 npls = gp.npls
 runplotp = False
 
-while True:
-    maskp = input("THREE MASK OPTIONS: AMAZON BIOME (a); PAN-AMAZON (b) OR PLOT RUN (c): ")
-    if maskp == 'b':
-        mask = np.load("../input/mask/mask_raisg-360-720.npy")
-        break
-    if maskp == 'a':
-        mask = np.load("../input/mask/mask_BIOMA.npy")
-        break
-    if maskp == 'c':
-        mask = np.load("../input/mask/mask_raisg-360-720.npy")
-        runplotp = True
-        break
+# while True:
+#     maskp = input("THREE MASK OPTIONS: AMAZON BIOME (a); PAN-AMAZON (b) OR PLOT RUN (c): ")
+#     if maskp == 'b':
+#         mask = np.load("../input/mask/mask_raisg-360-720.npy")
+#         break
+#     if maskp == 'a':
+#         mask = np.load("../input/mask/mask_BIOMA.npy")
+#         break
+#     if maskp == 'c':
+#         mask = np.load("../input/mask/mask_raisg-360-720.npy")
+#         runplotp = True
+#         break
+
+
+mask = np.load("../input/mask/mask_raisg-360-720.npy")
+
 
 while True:
-    version_allom = input('Which version? (1: allom/2: nutri_cycle/3: allom + nutri_cycle) ')
+    # version_allom = input('Which version? (1: allom/2: nutri_cycle/3: allom + nutri_cycle) ')
+    version_allom = "3"
 
     # allom: allometric version (run_caete_allom)
     # allom_nutri: allometric version with the nutrient cycle on
@@ -71,22 +76,22 @@ while True:
 
     if version_allom == '1':
         allom = True
-        print('')
-        print('You are using the version considering allometry constraints without nutrient cycle')
-        print('')
+        # print('')
+        # print('You are using the version considering allometry constraints without nutrient cycle')
+        # print('')
         break
     if version_allom == '2':
         allom = False
-        print('')
-        print('You are using the version with fix proportion to allocation and considering nutrient cycle')
-        print('')
+        # print('')
+        # print('You are using the version with fix proportion to allocation and considering nutrient cycle')
+        # print('')
         break
     if version_allom == '3':
         allom = True
         allom_nutri = True
-        print('')
-        print('You are using the version considering allometry constraints and nutrient cycle')
-        print('')
+        # print('')
+        # print('You are using the version considering allometry constraints and nutrient cycle')
+        # print('')
         break
 
 
@@ -917,6 +922,7 @@ class grd:
 
         assert self.filled == False, "already done" #assert verify if a condition is true
         self.input_fpath = Path(os.path.join(input_fpath, self.input_fname))
+        print(self.input_fpath)
         assert self.input_fpath.exists()
 
         with bz2.BZ2File(self.input_fpath, mode='r') as fh:

@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 
 import numpy as np
-import tables as tb
+# import tables as tb
 from pandas import date_range
 import cftime
 from netCDF4 import Dataset as dt
