@@ -420,8 +420,6 @@ def zip_gridtime(grd_pool, interval):
     return res
 
 def _apply_func_to_gridcell_objs(gridcell_objs: list, func):
-    t0 = time.perf_counter()
-
     if len(gridcell_objs) > 1:
         processes = min(len(gridcell_objs), os.cpu_count() or 1)
         with mp.Pool(processes=processes) as pool:
@@ -429,8 +427,7 @@ def _apply_func_to_gridcell_objs(gridcell_objs: list, func):
     else:
         gridcell_objs = list(map(func, gridcell_objs))
 
-    elapsed_time = time.perf_counter() - t0
-    return elapsed_time
+    return gridcell_objs
 
 def save_model_state(gridcells_objects: list, state_pkz_path: Path):
     with open(state_pkz_path, 'wb') as fh2:
@@ -440,10 +437,11 @@ def save_model_state(gridcells_objects: list, state_pkz_path: Path):
 def create_pls_table(npls, run_outputs_path):
     logger.info(f"Creating a new PLS table on folder {run_outputs_path}'...")
     t0 = time.perf_counter()
+
     pls_table = pls.table_gen(npls, run_outputs_path)
     pls_table_path = sorted(run_outputs_path.glob("pls_attrs*.csv"))[0]
-    logger.success(f"PLS table was created in '{pls_table_path}' after {time.perf_counter() - t0:.4f} seconds")
 
+    elapsed_time = time.perf_counter() - t0logger.success(f"PLS table was created in '{pls_table_path}' after {elapsed_time:.4f} seconds")
     return pls_table
 
 def run_main_spinup_1(gridcell_objs: list[grd], allom: bool, start_date: str = '19790101',
@@ -451,8 +449,9 @@ def run_main_spinup_1(gridcell_objs: list[grd], allom: bool, start_date: str = '
                          fix_co2_year: str = '1980', save_pkzs: bool = False) -> list:
     
     logger.info("Running main spinup 1...")
+    t0 = time.perf_counter()
     
-    elapsed_time = _apply_func_to_gridcell_objs(
+    gridcell_objs = _apply_func_to_gridcell_objs(
         gridcell_objs = gridcell_objs,
         func = partial(
             _apply_main_spinup_1,
@@ -465,7 +464,9 @@ def run_main_spinup_1(gridcell_objs: list[grd], allom: bool, start_date: str = '
         )
     )
 
+    elapsed_time = time.perf_counter() - t0
     logger.success(f"Execution of main spinup 1 finished after {elapsed_time:.4f} seconds")
+    return gridcell_objs
 
 def run_main_spinup_2(gridcell_objs: list[grd], allom: bool, allom_nutri: bool,
                       start_date: str = '19790101', end_date: str = '19891231',
@@ -473,8 +474,9 @@ def run_main_spinup_2(gridcell_objs: list[grd], allom: bool, allom_nutri: bool,
                       save_pkzs: bool = True) -> list:
 
     logger.info("Running main spinup 2...")
+    t0 = time.perf_counter()
         
-    elapsed_time = _apply_func_to_gridcell_objs(
+    gridcell_objs = _apply_func_to_gridcell_objs(
         gridcell_objs = gridcell_objs,
         func = partial(
             _apply_main_spinup_2,
@@ -488,14 +490,17 @@ def run_main_spinup_2(gridcell_objs: list[grd], allom: bool, allom_nutri: bool,
         )
     )
 
+    elapsed_time = time.perf_counter() - t0
     logger.success(f"Execution of main spinup 2 finished after {elapsed_time:.4f} seconds")
+    return gridcell_objs
 
 def run_soil_spinup(gridcell_objs: list[grd], start_date: str = '19790101',
                     end_date: str = '19830101') -> list:
     
     logger.info("Running main spinup 2...")
+    t0 = time.perf_counter()
     
-    elapsed_time = _apply_func_to_gridcell_objs(
+    gridcell_objs = _apply_func_to_gridcell_objs(
         gridcell_objs = gridcell_objs,
         func = partial(
             _apply_soil_spinup,
@@ -504,14 +509,17 @@ def run_soil_spinup(gridcell_objs: list[grd], start_date: str = '19790101',
         )
     )
 
+    elapsed_time = time.perf_counter() - t0
     logger.success(f"Execution of main spinup 2 finished after {elapsed_time:.4f} seconds")
+    return gridcell_objs
 
 def start_gridcells_objects(gridcell_objs: list[grd], pbz2_inputs_folder_path, stime,
                             co2_data, pls_table, tsoil, ssoil, hsoil) -> list:
 
     logger.info("Starting gridcells objects...")
-    
-    elapsed_time = _apply_func_to_gridcell_objs(
+    t0 = time.perf_counter()
+
+    gridcell_objs = _apply_func_to_gridcell_objs(
         gridcell_objs = gridcell_objs,
         func = partial(
             _apply_start_gridcells,
@@ -525,7 +533,9 @@ def start_gridcells_objects(gridcell_objs: list[grd], pbz2_inputs_folder_path, s
         )
     )
 
+    elapsed_time = time.perf_counter() - t0
     logger.success(f"Gridcells objects were started successfully after {elapsed_time:.4f} seconds")
+    return gridcell_objs
 
 def setup_logger(logfile_path: Path):
     # Setup logger format
@@ -674,7 +684,7 @@ def main():
 
 
     # Start gridcell objects
-    start_gridcells_objects(
+    gridcell_objs = start_gridcells_objects(
         gridcell_objs = gridcell_objs,
         pbz2_inputs_folder_path = pbz2_inputs_folder_path,
         stime = stime,
@@ -687,7 +697,7 @@ def main():
 
 
     # Soil spinup
-    run_soil_spinup(
+    gridcell_objs = run_soil_spinup(
         gridcell_objs = gridcell_objs,
         start_date = '19790101',
         end_date = '19830101'
@@ -695,7 +705,7 @@ def main():
 
 
     # Main spinup 1
-    run_main_spinup_1(
+    gridcell_objs = run_main_spinup_1(
         gridcell_objs = gridcell_objs,
         allom = allom,
         start_date = '19790101',
@@ -707,7 +717,7 @@ def main():
 
 
     # Main spinup 2
-    run_main_spinup_2(
+    gridcell_objs = run_main_spinup_2(
         gridcell_objs = gridcell_objs,
         allom = allom,
         allom_nutri = allom_nutri,
@@ -726,11 +736,14 @@ def main():
     )
 
 
+    # TODO run experiment from pre-defined "CAETE_STATE_START.pkz"
+
+
     # Run experiment
     for brk in run_breaks:
         logger.info(f"Running experiment for interval {brk[0]}-{brk[1]}")
         # gridcell_objs = zip_gridtime(gridcell_objs, (brk,))
-        _apply_func_to_gridcell_objs(
+        gridcell_objs = _apply_func_to_gridcell_objs(
             gridcell_objs = gridcell_objs,
             func = partial(
                 _apply_run_experiment,

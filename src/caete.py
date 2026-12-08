@@ -2210,7 +2210,7 @@ class grd:
             co2 += next_year
             self.soil_temp = st.soil_temp(self.soil_temp, temp[step])
 
-            out = model.daily_budget_allom(self.pls_table, self.wp_water_upper_mm, self.wp_water_lower_mm,
+            out = model_allom.daily_budget_allom(self.pls_table, self.wp_water_upper_mm, self.wp_water_lower_mm,
                                  self.soil_temp, temp[step], p_atm[step],
                                  ipar[step], ru[step], self.sp_available_n, self.sp_available_p,
                                  self.sp_snc[:4].sum(

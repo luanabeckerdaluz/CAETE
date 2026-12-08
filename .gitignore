@@ -1,6 +1,6 @@
 docs/_build
 *.log
-
+src/global.f90
 
 src/*.o
 src/*.mod
