@@ -370,6 +370,7 @@ def _apply_start_gridcells(grid: grd, pbz2_inputs_folder_path, stime, co2_data,
         ssoil = ssoil,
         hsoil = hsoil
     )
+    return grid
     
 def _apply_main_spinup_1(grid: grd, allom: bool, start_date: str = '19790101',
                          end_date: str = '19891231', loops: int = 5,
@@ -406,9 +407,10 @@ def _apply_main_spinup_2(grid: grd, allom: bool, allom_nutri: bool,
 
     return grid
 
-def _apply_run_experiment(grid: grd, allom: bool, allom_nutri: bool, brk:list) -> grd:
+def _apply_run_experiment(grid: grd, allom: bool, allom_nutri: bool, brk: list,
+                          save_pkzs: bool = True) -> grd:
     if allom:
-        grid.run_caete_allom(brk[0], brk[1], save = True, nutri_cycle = allom_nutri)
+        grid.run_caete_allom(brk[0], brk[1], save = save_pkzs, nutri_cycle = allom_nutri)
     else:
         grid.run_caete(brk[0], brk[1])
     return grid
@@ -430,9 +432,10 @@ def _apply_func_to_gridcell_objs(gridcell_objs: list, func):
     return gridcell_objs
 
 def save_model_state(gridcells_objects: list, state_pkz_path: Path):
-    with open(state_pkz_path, 'wb') as fh2:
-        logger.info(f"Saving gridcells objects state in file: {state_pkz_path}")
-        joblib.dump(gridcells_objects, fh2, compress=('zlib', 1), protocol=4)
+    with open(state_pkz_path, 'wb') as fh:
+        logger.info(f"Saving gridcells objects state in file: {state_pkz_path}...")
+        joblib.dump(gridcells_objects, fh, compress=('zlib', 1), protocol=4)
+        logger.success(f"State file {state_pkz_path} was saved!")
 
 def create_pls_table(npls, run_outputs_path):
     logger.info(f"Creating a new PLS table on folder {run_outputs_path}'...")
@@ -441,7 +444,8 @@ def create_pls_table(npls, run_outputs_path):
     pls_table = pls.table_gen(npls, run_outputs_path)
     pls_table_path = sorted(run_outputs_path.glob("pls_attrs*.csv"))[0]
 
-    elapsed_time = time.perf_counter() - t0logger.success(f"PLS table was created in '{pls_table_path}' after {elapsed_time:.4f} seconds")
+    elapsed_time = time.perf_counter() - t0
+    logger.success(f"PLS table was created in '{pls_table_path}' after {elapsed_time:.4f} seconds")
     return pls_table
 
 def run_main_spinup_1(gridcell_objs: list[grd], allom: bool, start_date: str = '19790101',
@@ -497,7 +501,7 @@ def run_main_spinup_2(gridcell_objs: list[grd], allom: bool, allom_nutri: bool,
 def run_soil_spinup(gridcell_objs: list[grd], start_date: str = '19790101',
                     end_date: str = '19830101') -> list:
     
-    logger.info("Running main spinup 2...")
+    logger.info("Running soil spinup...")
     t0 = time.perf_counter()
     
     gridcell_objs = _apply_func_to_gridcell_objs(
@@ -510,10 +514,33 @@ def run_soil_spinup(gridcell_objs: list[grd], start_date: str = '19790101',
     )
 
     elapsed_time = time.perf_counter() - t0
-    logger.success(f"Execution of main spinup 2 finished after {elapsed_time:.4f} seconds")
+    logger.success(f"Execution of soil spinup finished after {elapsed_time:.4f} seconds")
     return gridcell_objs
 
-def start_gridcells_objects(gridcell_objs: list[grd], pbz2_inputs_folder_path, stime,
+def run_experiment(gridcell_objs: list[grd], run_break_dates_ranges: list, allom: bool,
+                   allom_nutri: bool, save_pkzs: bool = True) -> list:
+
+    logger.info("Running experiment...")
+    t0 = time.perf_counter()
+        
+    for brk in tqdm(run_break_dates_ranges, desc="Running experiment for each date range", unit="date range"):
+        logger.info(f"Running experiment for interval {brk[0]}-{brk[1]}")
+        gridcell_objs = _apply_func_to_gridcell_objs(
+            gridcell_objs = gridcell_objs,
+            func = partial(
+                _apply_run_experiment,
+                brk = brk,
+                allom = allom,
+                allom_nutri = allom_nutri,
+                save_pkzs = save_pkzs
+            )
+        )
+
+    elapsed_time = time.perf_counter() - t0
+    logger.success(f"Execution of experiment finished after {elapsed_time:.4f} seconds")
+    return gridcell_objs
+
+def start_gridcells_objects(gridcell_objs: list[grd], pbz2_inputs_folder_path: Path, stime,
                             co2_data, pls_table, tsoil, ssoil, hsoil) -> list:
 
     logger.info("Starting gridcells objects...")
@@ -554,11 +581,32 @@ def setup_logger(logfile_path: Path):
     # Set logger for file (without colors)
     logger.add(logfile_path, format=log_format, colorize=False, mode="w", level="DEBUG")
 
+def check_climatology_inputs_for_gridcells_and_dates(gridcell_objs: list[grd],
+                                                     pbz2_inputs_folder_path: Path):
+    
+    #
+    # Check missing pbz2 input data
+    #
+    
+    missing_pbz2_gridcells_ids = []
+    for grid in gridcell_objs:
+        gridcell_input_file_path = pbz2_inputs_folder_path / f"input_data_{grid.xyname}.pbz2"
+        if not gridcell_input_file_path.exists():
+            missing_pbz2_gridcells_ids.append(grid.xyname)
 
+    if len(missing_pbz2_gridcells_ids) > 0:
+        raise ValueError(f"Input file 'input_data_....pbz2' is not available for gridcells {missing_pbz2_gridcells_ids}")
+
+    #
+    # TODO Check input dates
+    #
 
 
 
 def main():
+    # spawn: Starts a fresh, thread-safe Python interpreter (default on Windows/macOS).
+    mp.set_start_method("spawn", force=True)
+
 
     # Print Header
     green = "\033[92m"
@@ -647,6 +695,7 @@ def main():
     tsoil, ssoil, hsoil, stime, co2_data, pbz2_inputs_folder_path, run_breaks = ask_input_data()
 
 
+
     # # -------------------------------------
     # # Check if input data are available for
     # # allgridcells and start and end dates
@@ -654,7 +703,10 @@ def main():
     # TODO Checa se existe input data pra cada grid
     # TODO Pra cada pbz2, checa se tem dados antigos
     # TODO Check input data se são válidos e pega as datas e variaǘeis que tem disponível pra cada pbz2...
-    # check_climatology_inputs_for_gridcells_and_dates(gridcell_objs, )
+    check_climatology_inputs_for_gridcells_and_dates(
+        gridcell_objs = gridcell_objs,
+        pbz2_inputs_folder_path=pbz2_inputs_folder_path
+    )
 
 
     # Try to load existing PLS table
@@ -740,18 +792,13 @@ def main():
 
 
     # Run experiment
-    for brk in run_breaks:
-        logger.info(f"Running experiment for interval {brk[0]}-{brk[1]}")
-        # gridcell_objs = zip_gridtime(gridcell_objs, (brk,))
-        gridcell_objs = _apply_func_to_gridcell_objs(
-            gridcell_objs = gridcell_objs,
-            func = partial(
-                _apply_run_experiment,
-                allom = allom,
-                allom_nutri = allom_nutri,
-                brk = (brk,)
-            )
-        )
+    gridcell_objs = run_experiment(
+        gridcell_objs = gridcell_objs,
+        run_break_dates_ranges = run_breaks,
+        allom = allom,
+        allom_nutri = allom_nutri,
+        save_pkzs = True
+    )
 
 
     # Save state after run transient

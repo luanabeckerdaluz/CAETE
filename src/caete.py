@@ -351,8 +351,7 @@ class grd:
 
         self.ls = None          # Number of surviving plss//
         self.grid_filename = f"gridcell{self.xyname}" 
-        self.out_dir = Path(
-            "../outputs/{}/gridcell{}/".format(dump_folder, self.xyname)).resolve()
+        self.out_dir = project_root / "outputs" / dump_folder / f"gridcell{self.xyname}"
         self.flush_data = None
 
         # Time attributes
@@ -883,7 +882,6 @@ class grd:
 
         assert self.filled == False, "already done" #assert verify if a condition is true
         self.input_fpath = Path(os.path.join(input_fpath, self.input_fname))
-        print(self.input_fpath)
         assert self.input_fpath.exists()
 
         with bz2.BZ2File(self.input_fpath, mode='r') as fh:
@@ -1033,8 +1031,7 @@ class grd:
     def clean_run(self, dump_folder, save_id):
         abort = False
         mem = str(self.out_dir)
-        self.out_dir = Path(
-            "../outputs/{}/gridcell{}/".format(dump_folder, self.xyname)).resolve()
+        self.out_dir = project_root / "outputs" / dump_folder / f"gridcell{self.xyname}"
         try:
             os.makedirs(str(self.out_dir), exist_ok=False)
         except FileExistsError:
@@ -2210,7 +2207,7 @@ class grd:
             co2 += next_year
             self.soil_temp = st.soil_temp(self.soil_temp, temp[step])
 
-            out = model_allom.daily_budget_allom(self.pls_table, self.wp_water_upper_mm, self.wp_water_lower_mm,
+            out = model.daily_budget(self.pls_table, self.wp_water_upper_mm, self.wp_water_lower_mm,
                                  self.soil_temp, temp[step], p_atm[step],
                                  ipar[step], ru[step], self.sp_available_n, self.sp_available_p,
                                  self.sp_snc[:4].sum(
@@ -2220,7 +2217,7 @@ class grd:
             
             # Create a dict with the function output
             daily_output = catch_out_budget(out)
-            runoff = self.swp._update_pool(prec[step], daily_output['evavg'])
+            runoff = self.swp._update_pool_allom(prec[step], daily_output['evavg'])
 
             self.wp_water_upper_mm = self.swp.w1
             self.wp_water_lower_mm = self.swp.w2
