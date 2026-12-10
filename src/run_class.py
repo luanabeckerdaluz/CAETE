@@ -48,9 +48,9 @@ project_root = Path(__file__).resolve().parents[1]
 
 class CAETE:
     def __init__(self, existing_output_folder: str = None):
-        # Set npls
+        # Number of PLS
         self.npls = gp.npls
-        
+
         # Print Header
         green = "\033[92m"
         bold = "\033[1m"
@@ -59,7 +59,7 @@ class CAETE:
         print(f"│{reset}  {bold}     🌿 CAETÊ Model{reset}       {green}│")
         print(f"╰────────────────────────────╯{reset}\n")
         print(f"Number of compiled PLSs (Plant Life Strategies): {self.npls}")
-        
+
         # Set log file path
         self.log_file_path: Path = None
         self.log_filename: str = "caete.log"
@@ -91,9 +91,10 @@ class CAETE:
         # self.sombrero = False
         self.run_breaks: list = None
 
-        # init PLS table variables
+        # PLS variables
         self.pls_table = None
         self.pls_table_path: Path = None
+        self.pls_table_traits = None
 
         # Init input check flag
         self.input_data_was_checked = False
@@ -134,7 +135,7 @@ class CAETE:
                 error_msg = f"Loaded output folder '{new_run_outputs_path}' must contain a pls table CSV file and a {self.last_state_pkz_filename} file!"
                 logger.error(error_msg)
                 raise FileNotFoundError(error_msg)
-            
+
             pls_table_path = pls_table_path_folder_list[0]
             last_state_path = last_state_path_folder_list[0]
             if not pls_table_path.exists() and not last_state_path.exists():
@@ -145,11 +146,14 @@ class CAETE:
             # At this point, loaded output folder is valid, because it contains
             # ... PLS table CSV file and the last state file. So, load these files
             self.run_outputs_path = new_run_outputs_path
+            self._init_log_file()
             self.pls_table_path = pls_table_path
             self.pls_table = self._load_existing_pls_table(self.pls_table_path)
+            self.pls_table_traits = self.pls_table.shape[0]
+            self.npls = self.pls_table.shape[1]
             self.load_gridcells_state(self.last_state_pkz_filename)
-            self._init_log_file()
-        
+            self.run_name = self.run_outputs_path.name
+
         # Otherwise, let's create a new run output folder.
         # So, ask user for run_name, region/gridcells and input data
         # ... and create PLS table
@@ -161,6 +165,21 @@ class CAETE:
             self._init_log_file()
             self._create_pls_table()
             self._start_gridcells_objects()
+
+        # Print parameters
+        logger.debug("")
+        logger.debug(f"Initializing CAETÊ folder {self.run_outputs_path}")
+        logger.debug(f"  Run name: '{self.run_name}'")
+        logger.debug(f"  Output folder path: '{self.run_outputs_path}'")
+        logger.debug(f"  Number of PLSs: {self.npls}")
+        logger.debug(f"  PLS table traits: {self.pls_table_traits}")
+        logger.debug(f"  Climate inputs folder path: '{self.pbz2_inputs_folder_path}'")
+        logger.debug(f"  CAETÊ version: '{self.version}'")
+        if len(self.gridcell_objs) > 10:
+            logger.debug(f"  Gridcells: {len(self.gridcell_objs)} (too many to list)")
+        else:
+            logger.debug(f"  Gridcells: {[x.xyname for x in self.gridcell_objs]}")
+        logger.debug("")
 
     # -------------------
     #  Helpers functions
@@ -176,7 +195,7 @@ class CAETE:
 
         # Build run outputs folder path
         self.run_outputs_path = project_root / "outputs" / self.run_name
-        
+
         # Check if it already exists
         if self.run_outputs_path.exists():
             error_msg = f"Folder '{self.run_outputs_path}' already exists. Please delete it or set a new run name!"
@@ -313,7 +332,7 @@ class CAETE:
         estimated_size_str = f"{estimated_size_all_gridcells_mb:.2f} MB"
         if estimated_size_all_gridcells_mb > 1024:
             estimated_size_str = f"{estimated_size_all_gridcells_gb:.2f} GB"
-        
+
 
         # Check if current disk is free to run
         current_folder_path = Path(__file__).resolve().parent
@@ -459,7 +478,7 @@ class CAETE:
             for n in ("theta_sat", "psi_sat", "soil_text")
         )
 
-        
+
         # TODO check inputs
         # self._check_climatology_inputs_for_gridcells_and_dates
 
@@ -477,7 +496,7 @@ class CAETE:
     def _check_climatology_inputs_for_gridcells_and_dates(self):
 
         logger.info("Checking if pbz2 input data is available for all gridcells...")
-        
+
         # #
         # # Check missing pbz2 input data
         # #
@@ -502,7 +521,7 @@ class CAETE:
         # TODO Check input dates
         #
 
-        
+
         # input data was checked!
         self.input_data_was_checked = True
 
@@ -543,9 +562,11 @@ class CAETE:
 
         elapsed_time = time.perf_counter() - t0
         logger.success(f"PLS table was created in '{pls_table_path}' after {self._format_duration(elapsed_time)}")
-        
+
         self.pls_table = pls_table
         self.pls_table_path = pls_table_path
+        self.pls_table_traits = self.pls_table.shape[0]
+        self.npls = self.pls_table.shape[1]
 
     # --------------------------------
     # Functions to load and save state
@@ -570,7 +591,7 @@ class CAETE:
         state_pkz_path = self.run_outputs_path / f"{stem}.pkz"
 
         # Checks if state pkz filepath exists
-        if state_pkz_path.exists():
+        if state_pkz_path.exists() and state_pkz_path.name != self.last_state_pkz_filename:
             error_msg = f"State file {state_pkz_path!r} already exist! Please remove it or set a new state filename."
             logger.error(error_msg)
             raise FileExistsError(error_msg)
@@ -583,13 +604,13 @@ class CAETE:
     def load_gridcells_state(self, state_pkz_filename: str):
         # Search for local
         state_pkz_path = self.run_outputs_path / state_pkz_filename
-        
+
         # Check if state_pkz_path exists
         if not state_pkz_path.exists():
             error_msg = f"Pkz state file {state_pkz_path} does not exist!"
             logger.error(error_msg)
             raise FileNotFoundError(error_msg)
-        
+
         # Load pkz
         logger.info(f"Reading gridcells objects from state file: {state_pkz_path}...")
         loaded_gridcell_objs = joblib.load(state_pkz_path)
@@ -599,7 +620,7 @@ class CAETE:
 
         # Valid gridcells objects loaded! So set self.gridcell_objs
         self.gridcell_objs = loaded_gridcell_objs
-        
+
         # Set pbz2_inputs_folder_path from grd first object
         self.pbz2_inputs_folder_path = self.gridcell_objs[0].input_fpath.parent
 
@@ -638,7 +659,7 @@ class CAETE:
         return grid
 
     def _start_gridcells_objects(self) -> list:
-       
+
         logger.info("Starting gridcells objects...")
         t0 = time.perf_counter()
 
@@ -659,14 +680,14 @@ class CAETE:
         elapsed_time = time.perf_counter() - t0
         logger.success(f"Gridcells objects were started successfully after {self._format_duration(elapsed_time)}")
 
-        # Check if climatology input data is available for all gridcells 
+        # Check if climatology input data is available for all gridcells
         if not self.input_data_was_checked:
             self._check_climatology_inputs_for_gridcells_and_dates()
 
         # Always after initialize gridcells or run spinup or experiment, save
         # ...gridcells objects last state
         self.save_gridcells_state(self.last_state_pkz_filename)
-        
+
     # ----------------------------
     # Functions to run soil spinup
     # ----------------------------
@@ -690,7 +711,7 @@ class CAETE:
         # Check if climatology input data is available for all gridcells
         if not self.input_data_was_checked:
             self._check_climatology_inputs_for_gridcells_and_dates()
-                    
+
         logger.info("Running soil spinup...")
         t0 = time.perf_counter()
 
@@ -706,7 +727,7 @@ class CAETE:
         # Always after initialize gridcells or run spinup or experiment, save
         # ...gridcells objects last state
         self.save_gridcells_state(self.last_state_pkz_filename)
-        
+
         elapsed_time = time.perf_counter() - t0
         logger.success(f"Execution of soil spinup finished after {self._format_duration(elapsed_time)}")
 
@@ -741,7 +762,7 @@ class CAETE:
                         loops: int = 5, fix_co2_year: str = '1980',
                         save_pkzs: bool = False) -> list:
 
-        
+
         # Check if climatology input data is available for all gridcells
         if not self.input_data_was_checked:
             self._check_climatology_inputs_for_gridcells_and_dates()
@@ -808,7 +829,7 @@ class CAETE:
         # Check if climatology input data is available for all gridcells
         if not self.input_data_was_checked:
             self._check_climatology_inputs_for_gridcells_and_dates()
-                    
+
         logger.info("Running main spinup 2...")
         t0 = time.perf_counter()
 
@@ -831,7 +852,7 @@ class CAETE:
         # Always after initialize gridcells or run spinup or experiment, save
         # ...gridcells objects last state
         self.save_gridcells_state(self.last_state_pkz_filename)
-        
+
         elapsed_time = time.perf_counter() - t0
         logger.success(f"Execution of main spinup 2 finished after {self._format_duration(elapsed_time)}")
 
@@ -862,7 +883,7 @@ class CAETE:
         # Check if climatology input data is available for all gridcells
         if not self.input_data_was_checked:
             self._check_climatology_inputs_for_gridcells_and_dates()
-            
+
         logger.info("Running experiment...")
         t0 = time.perf_counter()
 
@@ -887,7 +908,7 @@ class CAETE:
         # Always after initialize gridcells or run spinup or experiment, save
         # ...gridcells objects last state
         self.save_gridcells_state(self.last_state_pkz_filename)
-            
+
         elapsed_time = time.perf_counter() - t0
         logger.success(f"Execution of experiment finished after {self._format_duration(elapsed_time)}")
 
@@ -936,7 +957,7 @@ if __name__ == "__main__":
     # # Run experiment 1
     # dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.pbz2_inputs_folder_path.parts else rbrk[1]
     # dates_ranges = dates_ranges[0:1]
-    
+
     # c.load_gridcells_state("main_spinup_1_post_state.pkz")
     # c.run_experiment(
     #     save_pkzs = True,
@@ -958,7 +979,7 @@ if __name__ == "__main__":
     )
     c.save_gridcells_state("state_post_experiment_2.pkz")
 
-    
+
 
 
     # c.change_clim_daily_co2 = -200
