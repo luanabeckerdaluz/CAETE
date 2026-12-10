@@ -30,10 +30,12 @@ import warnings
 import bz2
 import gc
 
+from tqdm import tqdm
+
+from loguru import logger
 from joblib import load, dump
 import cftime
 import numpy as np
-from numpy import log as ln
 from hydro_caete import soil_water, net_radiation
 from caete_module import global_par as gp
 from caete_module import budget as model
@@ -45,14 +47,11 @@ from caete_module import soil_dec
 NO_DATA = [-9999.0, -9999.0]
 # print(f"RUNNING CAETÊ with {gp.npls} Plant Life Strategies")
 # GLOBAL
-out_ext = ".pkz"
 npls = gp.npls
 
 
 
 project_root = Path(__file__).resolve().parents[1]
-mask_path = project_root / "input" / "mask" / "mask_raisg-360-720.npy"
-mask = np.load(mask_path)
 
 
 
@@ -227,10 +226,13 @@ def print_progress(iteration, total, prefix='', suffix='', decimals=1, bar_lengt
     sys.stdout.flush()
 
 
-def neighbours_index(pos, matrix):
+def neighbours_index(pos):
+    mask_path = project_root / "input" / "mask" / "mask_raisg-360-720.npy"
+    npy_mask = np.load(mask_path)
+
     neighbours = []
-    rows = len(matrix)
-    cols = len(matrix[0]) if rows else 0
+    rows = len(npy_mask)
+    cols = len(npy_mask[0]) if rows else 0
     for i in range(max(0, pos[0] - 1), min(rows, pos[0] + 2)):
         for j in range(max(0, pos[1] - 1), min(cols, pos[1] + 2)):
             if (i, j) != pos:
@@ -347,6 +349,7 @@ class grd:
         self.experiments = 1
         # counts the execution of a time slice (a call of self.run_spinup)
         self.run_counter = 0
+        self.total_run_counter = 0
         self.neighbours = None
 
         self.ls = None          # Number of surviving plss//
@@ -491,6 +494,11 @@ class grd:
         self.vp_dcs_allom  = None #heartwood
         self.vp_dch_allom  = None #sapwood
         self.vp_dcst_allom = None #storage
+
+        #N/P reserve (g m-2) and C costs of nutrient uptake (g m-2) for alloc_allom
+        self.vp_nsto_allom = None
+        self.vp_psto_allom = None
+        self.sp_uptk_costs_allom = None
 
         #processes
         self.npp_allom = None
@@ -637,21 +645,12 @@ class grd:
             shape=(2, npls, n), dtype=np.dtype('int32'), order='F')
 
 
-    def _flush_output(self, run_descr, index):
+    def _flush_output(self, index):
         """1 - Clean variables that receive outputs from the fortran subroutines
-           2 - Fill self.outputs dict with filepaths of output data
-           3 - Returns the output data to be writen
+           2 - Returns the output data to be writen
 
-           runs_descr: str a name for the files
            index = tuple or list with the first and last values of the index time variable"""
         to_pickle = {}
-        self.run_counter += 1
-        if self.run_counter < 10:
-            spiname = run_descr + "0" + str(self.run_counter) + out_ext
-        else:
-            spiname = run_descr + str(self.run_counter) + out_ext
-
-        self.outputs[spiname] = os.path.join(self.out_dir, spiname)
 
         to_pickle = {'emaxm': np.array(self.emaxm),
                     "tsoil": np.array(self.tsoil),
@@ -750,21 +749,14 @@ class grd:
 
         return to_pickle
 
-    def _flush_output_allom(self, run_descr, index):
+    def _flush_output_allom(self, index):
         """1 - Clean variables that receive outputs from the fortran subroutines
-           2 - Fill self.outputs dict with filepaths of output data
-           3 - Returns the output data to be writen
+           2 - Returns the output data to be writen
 
-           runs_descr: str a name for the files
            index = tuple or list with the first and last values of the index time variable"""
         to_pickle = {}
-        self.run_counter += 1
-        if self.run_counter < 10:
-            spiname = run_descr + "0" + str(self.run_counter) + out_ext
-        else:
-            spiname = run_descr + str(self.run_counter) + out_ext
-
-        self.outputs[spiname] = os.path.join(self.out_dir, spiname)
+        
+        # self.outputs[spiname] = os.path.join(self.out_dir, spiname)
 
         to_pickle = {'emaxm': np.array(self.emaxm),
                      'tsoil': np.array(self.tsoil),
@@ -862,15 +854,22 @@ class grd:
        
         return to_pickle
 
-    def _save_output(self, data_obj):
+    def _save_output(self, data_obj, pkz_filepath):
         """Compress and save output data
         data_object: dict; the dict returned from _flush_output"""
-        if self.run_counter < 10:
-            fpath = "spin{}{}{}".format(0, self.run_counter, out_ext)
-        else:
-            fpath = "spin{}{}".format(self.run_counter, out_ext)
-        with open(self.outputs[fpath], 'wb') as fh:
+                
+        if pkz_filepath.exists():
+            error_msg = f"File {pkz_filepath} already exists! Please check the pkz_file_prefix parameter!"
+            logger.error(error_msg)
+            raise File(error_msg)
+
+        # Update self.outputs list
+        self.outputs[pkz_filepath.name] = pkz_filepath
+
+        # Save pkz
+        with open(pkz_filepath, 'wb') as fh:
             dump(data_obj, fh, compress=('zlib', 3), protocol=4)
+
         self.flush_data = 0
 
     def init_caete_dyn(self, input_fpath, stime_i, co2, pls_table, tsoil, ssoil, hsoil):
@@ -921,7 +920,7 @@ class grd:
 
         # OTHER INPUTS
         self.pls_table = copy.deepcopy(pls_table)
-        self.neighbours = neighbours_index(self.pos, mask)
+        self.neighbours = neighbours_index(self.pos)
         self.soil_temp = st.soil_temp_sub(self.tas[:1095] - 273.15)
 
         # Prepare co2 inputs (we have annually means)
@@ -1023,7 +1022,7 @@ class grd:
         self.vp_psto_allom = np.zeros(shape=(npls,), order='F')
         self.sp_uptk_costs_allom = np.zeros(shape=(npls,), order='F')
 
-        self.outputs = dict()
+        self.outputs = {}
         self.filled = True
         gc.collect()
         return None
@@ -1037,7 +1036,7 @@ class grd:
         except FileExistsError:
             abort = True
             print(
-                f"Folder {dump_folder} already exists. You cannot orerwrite its contents")
+                f"Folder {dump_folder} already exists. You cannot overwrite its contents")
         finally:
             assert self.out_dir.exists(), f"Failed to create {self.out_dir}"
 
@@ -1051,7 +1050,7 @@ class grd:
         self.realized_runs.append((save_id, self.outputs.copy()))
         self.outputs = {}
         self.run_counter = 0
-        self.experiments += 1
+        
 
     def change_clim_input(self, input_fpath, stime_i, co2): 
         #used in taske5_caete.py for climate experiments
@@ -1097,14 +1096,23 @@ class grd:
         return None
 
     def run_caete(self,
-                  start_date,
-                  end_date,
-                  spinup=0,
-                  fix_co2=None,
-                  save=True,
-                  nutri_cycle=True,
+                  start_date: str,
+                  end_date: str,
+                  pkz_file_prefix: str,
+                  show_progress_bar: bool = False,
+                  spinup: int = 0,
+                  fix_co2: str = None,
+                  save: bool = True,
+                  nutri_cycle: bool = True,
                   afex=False,
                   light_competition=True):
+
+        # TODO add pkz_file_prefix description
+
+        # TODO implement show_progress_bar
+
+        # TODO add show_progress_bar description
+
         """ start_date [str]   "yyyymmdd" Start model execution
 
             end_date   [str]   "yyyymmdd" End model execution
@@ -1122,17 +1130,15 @@ class grd:
         assert self.filled, "The gridcell has no input data"
         assert not fix_co2 or type(
             fix_co2) == str or fix_co2 > 0, "A fixed value for ATM[CO2] must be a positive number greater than zero or a proper string "
+        
         ABORT = 0
-        if self.plot is True:
-            splitter = ","
-        else:
-            splitter = "\t"
-    
-        def find_co2(year):
-            for i in self.co2_data:
-                if int(i.split(splitter)[0]) == year:
-                    return float(i.split(splitter)[1].strip())
-    
+
+        # Always reset 'self.run_counter' when 'run_caete' is invoked.
+        # If you want to access total run counter after all invokes from
+        # ...main spinup 1, main spinup 2 and experiment, please use var
+        # ... 'self.total_run_counter'
+        self.run_counter = 0
+
         def find_index(start, end):
             result = []
             num = np.arange(self.ssize)
@@ -1175,7 +1181,7 @@ class grd:
         ru = self.rhs[lb: hb + 1] / 100.0
    
         year0 = start.year
-        co2 = find_co2(year0)
+        co2 = self.find_co2(year0)
         count_days = start.dayofyr - 2
         loop = 0
         next_year = 0.0
@@ -1189,7 +1195,7 @@ class grd:
         elif type(fix_co2) == str:
             assert type(int(
                 fix_co2)) == int, "The string(\"yyyy\") for the fix_co2 argument must be an year between 1901-2016"
-            co2 = find_co2(int(fix_co2))
+            co2 = self.find_co2(int(fix_co2))
             fix_co2_p = True
 
             # Set light competition flag in Fortran module
@@ -1223,12 +1229,12 @@ class grd:
                         count_days = 0
                         year0 = cftime.num2date(day_indexes[step],
                                                 self.time_unit, self.calendar).year
-                        co2 = find_co2(year0)
-                        next_year = (find_co2(year0 + 1) - co2) / days
+                        co2 = self.find_co2(year0)
+                        next_year = (self.find_co2(year0 + 1) - co2) / days
 
                     elif loop == 1 and count_days < days:
                         year0 = start.year
-                        next_year = (find_co2(year0 + 1) - co2) / \
+                        next_year = (self.find_co2(year0 + 1) - co2) / \
                             (days - count_days)
 
                     co2 += next_year
@@ -1570,37 +1576,50 @@ class grd:
 
                 if ABORT:
                     rwarn("NO LIVING PLS - ABORT")
+            
             gc.collect()
+
+            # Increment run counters
+            self.run_counter += 1
+            self.total_run_counter += 1
+
             if save:
                 if s > 0:
-                    while True:
-                        if sv.is_alive():
-                            sleep(0.5)
-                        else:
-                            break
+                    # Wait for the last _save_output to finish before saving pkz again
+                    sv.join()
 
                 self.flush_data = self._flush_output(
-                    'spin', (start_index, end_index))
-                sv = Thread(target=self._save_output, args=(self.flush_data,))
+                    (start_index, end_index))
+
+                pkz_filename = f"{pkz_file_prefix}_{self.run_counter:02d}.pkz"
+                pkz_filepath = self.out_dir / pkz_filename
+
+                sv = Thread(target = self._save_output,
+                            args=(self.flush_data, pkz_filepath))
                 sv.start()
+        
+        # Wait for the last _save_output to finish
         if save:
-            while True:
-                if sv.is_alive():
-                    sleep(0.5)
-                else:
-                    break
+            sv.join()
+
         gc.collect()
         return None
 
     def run_caete_allom(self,
-                        start_date,
-                        end_date,
-                        spinup = 0,
-                        fix_co2 = None,
-                        save = True,
-                        nutri_cycle = False,
-                        light_competition=True):
-            
+                        start_date: str,
+                        end_date: str,
+                        pkz_file_prefix: str,
+                        show_progress_bar: bool = False,
+                        spinup: int = 0,
+                        fix_co2: str = None,
+                        save: bool = True,
+                        nutri_cycle: bool = False,
+                        light_competition: bool = True):
+
+        # TODO add pkz_file_prefix description
+        
+        # TODO add show_progress_bar description
+
         """ start_date [str]   "yyyymmdd" Start model execution
 
             end_date   [str]   "yyyymmdd" End model execution
@@ -1633,15 +1652,11 @@ class grd:
 
         ABORT = 0
 
-        if self.plot is True:
-            splitter = ","
-        else:
-            splitter = "\t"
-
-        def find_co2(year):
-            for i in self.co2_data:
-                if int(i.split(splitter)[0]) == year:
-                    return float(i.split(splitter)[1].strip())
+        # Always reset 'self.run_counter' when 'run_caete_allom' is invoked.
+        # If you want to access total run counter after all invokes from
+        # ...main spinup 1, main spinup 2 and experiment, please use var
+        # ... 'self.total_run_counter'
+        self.run_counter = 0
 
         def find_index(start, end):
             result = []
@@ -1691,7 +1706,7 @@ class grd:
         rnet = net_radiation(self.rsds[lb: hb + 1], temp, ru, 89.75 - 0.5 * self.y, doy)
 
         year0 = start.year
-        co2 = find_co2(year0)
+        co2 = self.find_co2(year0)
         count_days = start.dayofyr - 2
         loop = 0
         next_year = 0.0
@@ -1705,7 +1720,7 @@ class grd:
         elif type(fix_co2) == str:
             assert type(int(
                 fix_co2)) == int, "The string(\"yyyy\") for the fix_co2 argument must be an year between 1901-2016"
-            co2 = find_co2(int(fix_co2))
+            co2 = self.find_co2(int(fix_co2))
             fix_co2_p = True
 
         # Set light competition flag in Fortran module (for any fix_co2 option)
@@ -1718,7 +1733,9 @@ class grd:
             pls_table_run = np.asfortranarray(self.pls_table.copy())
             pls_table_run[16, :] = 0.0
 
-        for s in range(spin):
+        
+        spin_iterable = tqdm(range(spin), unit="spin") if spinup > 0 and show_progress_bar else range(spin)
+        for s in spin_iterable:
             
             if ABORT:
                 pID = os.getpid()
@@ -1732,7 +1749,8 @@ class grd:
                 self._allocate_output_nosave(steps.size)
 
             # Iterate days
-            for step in range(steps.size): 
+            steps_iterable = tqdm(range(steps.size), unit="days", desc=f"Spin {s:02d}") if spinup == 0 and show_progress_bar else range(steps.size)
+            for step in steps_iterable:
               
                 if fix_co2_p:
                     pass
@@ -1746,12 +1764,12 @@ class grd:
                         count_days = 0
                         year0 = cftime.num2date(day_indexes[step],
                                                 self.time_unit, self.calendar).year
-                        co2 = find_co2(year0)
-                        next_year = (find_co2(year0 + 1) - co2) / days
+                        co2 = self.find_co2(year0)
+                        next_year = (self.find_co2(year0 + 1) - co2) / days
 
                     elif loop == 1 and count_days < days:
                         year0 = start.year
-                        next_year = (find_co2(year0 + 1) - co2) / \
+                        next_year = (self.find_co2(year0 + 1) - co2) / \
                             (days - count_days)
 
                     co2 += next_year
@@ -1867,7 +1885,7 @@ class grd:
                 
                 #no living PLS
 
-                #when there is no need to save (spinup)
+                # When there is no need to save
                 if self.vp_lsid.size < 1 and not save:
                     self.vp_lsid = np.sort(
                         np.array(
@@ -2053,6 +2071,8 @@ class grd:
                     self.uptake_strategy[:, self.vp_lsid,
                                          step] = daily_output_allom['uptk_strat'][:, self.vp_lsid]
 
+                # TODO check only set arrays if save??
+                
                 if save:
                     assert self.save == True
 
@@ -2086,27 +2106,53 @@ class grd:
                 
                 if ABORT:
                     rwarn("No living PLS - ABORT")
+            
             gc.collect()
+
+            # Increment run counters
+            self.run_counter += 1
+            self.total_run_counter += 1
+
+            # Just print spin info when running spinups
+            if spinup > 0:
+                logger.success(f"End of spin {(s+1):02d}/{spinup} for gridcell {self.xyname}.")
+
             if save:
                 if s > 0:
-                    while True:
-                        if sv.is_alive():
-                            sleep(0.5)
-                        else:
-                            break
+                    # Wait for the last _save_output to finish before saving pkz again
+                    sv.join()
+                
                 self.flush_data = self._flush_output_allom(
-                    'spin', (start_index, end_index))
-                sv = Thread(target = self._save_output, args=(self.flush_data,))
+                    (start_index, end_index))
+
+                pkz_filename = f"{pkz_file_prefix}__{s:02d}__{start_date}_{end_date}.pkz"
+                pkz_filepath = self.out_dir / pkz_filename
+
+                sv = Thread(target = self._save_output,
+                            args=(self.flush_data, pkz_filepath))
                 sv.start()
+
+        # Wait for the last _save_output to finish
         if save:
-            while True:
-                if sv.is_alive():
-                    sleep(0.5)
-                else:
-                    break
+            sv.join()
+
         gc.collect()
+
+        
+        # If it was an experiment (spinup == 0), increments
+        # ... self.experiments variable
+        if spinup == 0:
+            self.experiments += 1
+
         return None
-    
+
+
+    def find_co2(self, year):
+        splitter = "," if self.plot else "\t"
+        for i in self.co2_data:
+            if int(i.split(splitter)[0]) == year:
+                return float(i.split(splitter)[1].strip())
+
 
     def bdg_spinup(self, start_date, end_date):
         """SPINUP SOIL POOLS - generate soil OM and Organic nutrients inputs for soil spinup
@@ -2114,16 +2160,6 @@ class grd:
 
         assert self.filled, "The gridcell has no input data"
         self.budget_spinup = True
-
-        if self.plot:
-            splitter = ","
-        else:
-            splitter = "\t"
-
-        def find_co2(year):
-            for i in self.co2_data:
-                if int(i.split(splitter)[0]) == year:
-                    return float(i.split(splitter)[1].strip())
 
         def find_index(start, end):
             result = []
@@ -2166,7 +2202,7 @@ class grd:
         ru = self.rhs[lb: hb + 1] / 100.0
 
         year0 = start.year
-        co2 = find_co2(year0)
+        co2 = self.find_co2(year0)
         count_days = start.dayofyr - 2
         loop = 0
         next_year = 0
@@ -2196,12 +2232,12 @@ class grd:
                 count_days = 0
                 year0 = cftime.num2date(day_indexes[step],
                                         self.time_unit, self.calendar).year
-                co2 = find_co2(year0)
-                next_year = (find_co2(year0 + 1) - co2) / days
+                co2 = self.find_co2(year0)
+                next_year = (self.find_co2(year0 + 1) - co2) / days
 
             elif loop == 1 and count_days < days:
                 year0 = start.year
-                next_year = (find_co2(year0 + 1) - co2) / \
+                next_year = (self.find_co2(year0 + 1) - co2) / \
                     (days - count_days)
 
             co2 += next_year
@@ -2302,7 +2338,7 @@ class plot(grd):
 
         # OTHER INPUTS
         self.pls_table = pls_table.copy()
-        self.neighbours = neighbours_index(self.pos, mask)
+        self.neighbours = neighbours_index(self.pos)
         self.soil_temp = st.soil_temp_sub(self.tas[:1095] - 273.15)
 
         # Prepare co2 inputs (we have annually means)
@@ -2362,7 +2398,7 @@ class plot(grd):
         self.sp_organic_p = 0.5 * self.soil_dict['op']
         self.sp_sorganic_p = self.soil_dict['op'] - self.sp_organic_p
 
-        self.outputs = dict()
+        self.outputs = {}
         self.filled = True
 
         return None
