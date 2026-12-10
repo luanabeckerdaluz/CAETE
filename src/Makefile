@@ -20,7 +20,6 @@ PYEXEC = python
 F2PY = $(PYEXEC) -m numpy.f2py
 MODNAME = caete_module
 INTERFACES = $(MODNAME).pyf
-FC = gfortran
 
 # Sources for compilation in run mode (F2PY)
 sources = global.f90 funcs.f90 soil_dec.f90 cc.f90 allocation.f90 alloc3.f90 productivity.f90 budget.f90 budget_allom.f90
@@ -43,7 +42,7 @@ PREC = -fno-unsafe-math-optimizations -frounding-math -fsignaling-nans \
 DBG = -g -fcheck=all -ffpe-trap=invalid,zero,overflow -fbacktrace -fbounds-check -Wall -Wextra -Wconversion -pedantic
 
 # Creates interface
-interface: $(sources)
+interface:
 	$(PYEXEC) ask_npls.py
 	$(F2PY) -h $(INTERFACES) $(sources) -m $(MODNAME) --overwrite-signature --quiet
 
@@ -56,4 +55,3 @@ so: interface
 # Clean directory
 clean:
 	rm -rf test *.mod *.s *.o pls_ex.txt __pycache__ run_debug
-	clear

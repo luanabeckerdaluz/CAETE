@@ -17,7 +17,6 @@ logger.add(sys.stderr, format=LOG_FORMAT, colorize=True, level="DEBUG")
 
 
 from pathlib import Path
-from caete import grd
 import copy
 import re
 from functools import partial
@@ -33,8 +32,8 @@ import joblib
 import numpy as np
 import questionary
 from tqdm import tqdm
-from caete import grd, npls, rbrk
 from caete_module import global_par as gp
+from caete import grd, npls, rbrk
 from caete_utils import read_pls_table
 import plsgen as pls
 

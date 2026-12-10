@@ -1,8 +1,8 @@
 from run_class import CAETE
 from caete import rbrk
 
-c = CAETE(existing_output_folder = "/home/luanabeckerdaluz/git/CAETE/outputs/ll")
-# c = CAETE()
+# c = CAETE(existing_output_folder = "/home/luanabeckerdaluz/git/CAETE/outputs/ll")
+c = CAETE()
 
 
 # # Soil spinup
