@@ -23,7 +23,7 @@ import sys
 import copy
 import _pickle as pkl
 import random as rd
-from threading import Thread
+from threading import Lock, Thread
 from time import sleep
 from pathlib import Path
 import warnings
@@ -854,23 +854,31 @@ class grd:
        
         return to_pickle
 
-    def _save_output(self, data_obj, pkz_filepath):
+    def _save_output(self, data_obj, pkz_filepath, failed_outputs, failed_outputs_lock):
         """Compress and save output data
         data_object: dict; the dict returned from _flush_output"""
-                
-        if pkz_filepath.exists():
-            error_msg = f"File {pkz_filepath} already exists! Please check the pkz_file_prefix parameter!"
-            logger.error(error_msg)
-            raise File(error_msg)
 
-        # Update self.outputs list
-        self.outputs[pkz_filepath.name] = pkz_filepath
-
-        # Save pkz
-        with open(pkz_filepath, 'wb') as fh:
-            dump(data_obj, fh, compress=('zlib', 3), protocol=4)
+        try:
+            if pkz_filepath.exists():
+                error_msg = f"File '{pkz_filepath.parent.name}/{pkz_filepath.name}' already exists! Please check the 'pkz_file_prefix' parameter!"
+                logger.error(error_msg)
+                raise FileExistsError(error_msg)
+            
+            # Update self.outputs list
+            self.outputs[pkz_filepath.name] = pkz_filepath
+    
+            # Save pkz
+            with open(pkz_filepath, 'wb') as fh:
+                dump(data_obj, fh, compress=('zlib', 3), protocol=4)
+        
+        except Exception as exc:
+            logger.error(f"Error saving file '{pkz_filepath.parent.name}/{pkz_filepath.name}': {exc}")
+            with failed_outputs_lock:
+                failed_outputs.append((pkz_filepath, str(exc)))
 
         self.flush_data = 0
+
+        
 
     def init_caete_dyn(self, input_fpath, stime_i, co2, pls_table, tsoil, ssoil, hsoil):
         """ PREPARE A GRIDCELL TO RUN
@@ -1107,15 +1115,13 @@ class grd:
                   afex=False,
                   light_competition=True):
 
-        # TODO add pkz_file_prefix description
-
-        # TODO implement show_progress_bar
-
-        # TODO add show_progress_bar description
-
         """ start_date [str]   "yyyymmdd" Start model execution
 
             end_date   [str]   "yyyymmdd" End model execution
+
+            pkz_file_prefix  [str]  File prefix when saving pkz file
+
+            show_progress_bar  [bool]  Weather to enable tqdm in for loops. When running for multiple gridcells, this parameter is set to False. When running just one gridcell, this parameter is True, but tqdm progress bar is only enabled if spinup parameter > 0.
 
             spinup     [int]   Number of repetitions in spinup. 0 for no spinup
 
@@ -1201,7 +1207,15 @@ class grd:
             # Set light competition flag in Fortran module
             gp.light_comp = 1 if light_competition else 0
 
-        for s in range(spin):
+
+        # Variables to control _save_outputs thread errors
+        failed_outputs = []
+        failed_lock = Lock()
+
+
+        # Iterates for each spin (just one for experiment since spinup == 0)
+        spin_iterable = tqdm(range(spin), unit="spin") if spinup > 0 and show_progress_bar else range(spin)
+        for s in spin_iterable:
             
             if ABORT:
                 pID = os.getpid()
@@ -1215,9 +1229,10 @@ class grd:
                 self._allocate_output_nosave(steps.size)
                 self.save = False
             
-            for step in range(steps.size): #make the loop for the size of array (number of years to be simulated)
-                # print('STEP', step)
-                #both
+            # Iterate days
+            steps_iterable = tqdm(range(steps.size), unit="days") if spinup > 0 and show_progress_bar else range(steps.size)
+            for step in steps_iterable:
+
                 if fix_co2_p:
                     pass
                 else:
@@ -1590,17 +1605,24 @@ class grd:
 
                 self.flush_data = self._flush_output(
                     (start_index, end_index))
-
                 pkz_filename = f"{pkz_file_prefix}_{self.run_counter:02d}.pkz"
                 pkz_filepath = self.out_dir / pkz_filename
 
-                sv = Thread(target = self._save_output,
-                            args=(self.flush_data, pkz_filepath))
+                sv = Thread(
+                    target = self._save_output,
+                    args=(self.flush_data, pkz_filepath, failed_outputs, failed_lock)
+                )
                 sv.start()
         
         # Wait for the last _save_output to finish
         if save:
             sv.join()
+
+            if failed_outputs:
+                summary = ", ".join(f"{path} ({reason})" for path, reason in failed_outputs)
+                error_msg = f"Failed to save {len(failed_outputs)} output file(s): {summary}"
+                logger.error(error_msg)
+                raise SystemExit(error_msg)
 
         gc.collect()
         return None
@@ -1616,13 +1638,13 @@ class grd:
                         nutri_cycle: bool = False,
                         light_competition: bool = True):
 
-        # TODO add pkz_file_prefix description
-        
-        # TODO add show_progress_bar description
-
         """ start_date [str]   "yyyymmdd" Start model execution
 
             end_date   [str]   "yyyymmdd" End model execution
+
+            pkz_file_prefix  [str]  File prefix when saving pkz file
+
+            show_progress_bar  [bool]  Weather to enable tqdm in for loops. When running for multiple gridcells, this parameter is set to False. When running just one gridcell, this parameter is True, but tqdm progress bar is only enabled if spinup parameter > 0.
 
             spinup     [int]   Number of repetitions in spinup. 0 for no spinup
 
@@ -1733,7 +1755,13 @@ class grd:
             pls_table_run = np.asfortranarray(self.pls_table.copy())
             pls_table_run[16, :] = 0.0
 
+
+        # Variables to control _save_outputs thread errors
+        failed_outputs = []
+        failed_lock = Lock()
+
         
+        # Iterates for each spin (just one for experiment since spinup == 0)
         spin_iterable = tqdm(range(spin), unit="spin") if spinup > 0 and show_progress_bar else range(spin)
         for s in spin_iterable:
             
@@ -1749,7 +1777,7 @@ class grd:
                 self._allocate_output_nosave(steps.size)
 
             # Iterate days
-            steps_iterable = tqdm(range(steps.size), unit="days", desc=f"Spin {s:02d}") if spinup == 0 and show_progress_bar else range(steps.size)
+            steps_iterable = tqdm(range(steps.size), unit="days") if spinup > 0 and show_progress_bar else range(steps.size)
             for step in steps_iterable:
               
                 if fix_co2_p:
@@ -2115,34 +2143,34 @@ class grd:
 
             # Just print spin info when running spinups
             if spinup > 0:
-                logger.success(f"End of spin {(s+1):02d}/{spinup} for gridcell {self.xyname}.")
+                logger.success(f"End of spin {s+1}/{spinup} for gridcell {self.xyname}.")
 
             if save:
                 if s > 0:
                     # Wait for the last _save_output to finish before saving pkz again
                     sv.join()
                 
-                self.flush_data = self._flush_output_allom(
-                    (start_index, end_index))
-
+                self.flush_data = self._flush_output_allom((start_index, end_index))
                 pkz_filename = f"{pkz_file_prefix}__{s:02d}__{start_date}_{end_date}.pkz"
                 pkz_filepath = self.out_dir / pkz_filename
 
-                sv = Thread(target = self._save_output,
-                            args=(self.flush_data, pkz_filepath))
+                sv = Thread(
+                    target = self._save_output,
+                    args=(self.flush_data, pkz_filepath, failed_outputs, failed_lock)
+                )
                 sv.start()
 
         # Wait for the last _save_output to finish
         if save:
             sv.join()
 
-        gc.collect()
+            if failed_outputs:
+                summary = ", ".join(f"{path} ({reason})" for path, reason in failed_outputs)
+                error_msg = f"Failed to save {len(failed_outputs)} output file(s): {summary}"
+                logger.error(error_msg)
+                raise SystemExit(error_msg)
 
-        
-        # If it was an experiment (spinup == 0), increments
-        # ... self.experiments variable
-        if spinup == 0:
-            self.experiments += 1
+        gc.collect()
 
         return None
 

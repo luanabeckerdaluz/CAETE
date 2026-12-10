@@ -58,32 +58,59 @@ README = """SPINUP Breakdown - Initially all PLS receive 0.1 Kg (C) m⁻² for t
             After the spinup the chosen historical transient run is executed
             """
 
+
+from pathlib import Path
+from loguru import logger
+import sys
+
+#
+# Setup project root
+#
+project_root = Path(__file__).resolve().parents[1]
+
+#
+# Setup logger
+#
+# "<cyan>{function}</cyan> - "
+log_format = "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{message}</level>"
+# Remove default handler to avoid duplicated logs
+logger.remove()
+# Set logger for console (terminal) with colors
+logger.add(sys.stderr, format=log_format, colorize=True, level="DEBUG")
+
+
+#
+# Import packages after configuring logger
+#
 import copy
 from functools import partial
 import math
 import multiprocessing as mp
 import os
-from pathlib import Path
 import _pickle as pkl
 from random import shuffle
 import shutil
-import sys
 import time
-
 import bz2
 import joblib
-from loguru import logger
 import numpy as np
 import questionary
 from tqdm import tqdm
-
 from caete import grd, npls, rbrk
 from caete_module import global_par as gp
 from caete_utils import read_pls_table
 import plsgen as pls
 
-project_root = Path(__file__).resolve().parents[1]
+#
+# Set multiprocessing method
+# spawn: Starts a fresh, thread-safe Python interpreter (default on Windows/macOS).
+#
+mp.set_start_method("spawn", force=True)
 
+
+#
+# Helpers functions
+#
 
 def ask_gridcells(run_name):
     pre_defined_regions = [
@@ -142,7 +169,7 @@ def ask_gridcells(run_name):
 
     return gridcells
 
-def ask_estimated_time(number_of_gridcells: int, npls: int):
+def ask_estimated_time(number_of_gridcells: int):
 
     #
     # Estimated time
@@ -429,23 +456,6 @@ def create_pls_table(npls, run_outputs_path):
     elapsed_time = time.perf_counter() - t0
     logger.success(f"PLS table was created in '{pls_table_path}' after {format_duration(elapsed_time)}")
     return pls_table
-
-def setup_logger(logfile_path: Path):
-    # Setup logger format
-    log_format = (
-        "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
-        # "<cyan>{function}</cyan> - "
-        "<level>{message}</level>"
-    )
-
-    # Remove default handler to avoid duplicated logs
-    logger.remove()
-
-    # Set logger for console (terminal) with colors
-    logger.add(sys.stderr, format=log_format, colorize=True, level="DEBUG")
-
-    # Set logger for file (without colors)
-    logger.add(logfile_path, format=log_format, colorize=False, encoding="utf-8", mode="w", level="DEBUG")
 
 def check_climatology_inputs_for_gridcells_and_dates(gridcell_objs: list[grd],
                                                      pbz2_inputs_folder_path: Path):
@@ -777,8 +787,8 @@ def main():
         run_outputs_path.mkdir(parents=True, exist_ok=True)
 
 
-    # Setup logger
-    setup_logger(logfile_path = run_outputs_path / "runtime.log")
+    # Setup logger file
+    logger.add(logfile_path = run_outputs_path / "runtime.log", format=log_format, colorize=False, encoding="utf-8", mode="w", level="DEBUG")
 
 
 
@@ -861,7 +871,7 @@ def main():
 
 
     # Confirm estimated execution time
-    ask_estimated_time(len(gridcell_objs), npls = npls)
+    ask_estimated_time(len(gridcell_objs))
 
 
     # Print CAETÊ parameters
