@@ -1725,14 +1725,14 @@ class grd:
                 print(f'Closed process PID = {pID}\nGRD = {self.plot_name}\nCOORD = {self.pos}')
                 break
 
+            self.save = save
             if save:
                 self._allocate_output_allom(steps.size)
-                self.save = True
             else:
                 self._allocate_output_nosave(steps.size)
-                self.save = False
 
-            for step in range(steps.size): #make the loop for the size of array (number of years to be simulated)
+            # Iterate days
+            for step in range(steps.size): 
               
                 if fix_co2_p:
                     pass

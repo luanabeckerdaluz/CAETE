@@ -88,12 +88,9 @@ def turnover_combinations(verbose=False):
     """CREATE the residence time and allocation combinations"""
 
     # constrained distributions (must sum up to 1.)
-    file1 = False
-    file2 = False
 
     if os.path.exists(grassy_allocations_file):
         plsa_grass = np.load(grassy_allocations_file)
-        file1 = True
 
     else:
         print("Building grassy allocation combinations: \n")
@@ -106,7 +103,6 @@ def turnover_combinations(verbose=False):
 
     if os.path.exists(woody_allocations_file):
         plsa_wood = np.load(woody_allocations_file)
-        file2 = True
 
     else:
         print("Building woody allocation combinations: \n")
@@ -122,15 +118,8 @@ def turnover_combinations(verbose=False):
         print('Number of ALLOCATION combinations (grass + wood) - aleaf/awood/aroot = %d' %
               (len(plsa_grass) + len(plsa_wood)))
 
-    if file1:
-        a1 = plsa_wood / 100.0
-    else:
-        a1 = np.array(plsa_wood) / 100.0
-    if file2:
-        a2 = plsa_grass / 100.0
-    else:
-        a2 = np.array(plsa_grass) / 100.0
-
+    a1 = np.array(plsa_wood) / 100.0
+    a2 = np.array(plsa_grass) / 100.0
     return a1, a2
 
 
