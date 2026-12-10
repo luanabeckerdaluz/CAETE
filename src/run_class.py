@@ -87,7 +87,6 @@ class CAETE:
         self.co2_filepath: Path = None
         self.pbz2_inputs_folder_path: Path = None
         self.clim_metadata_filepath: Path = None
-        # self.sombrero = False
         self.run_breaks: list = None
 
         # PLS variables
@@ -100,12 +99,6 @@ class CAETE:
 
         # Init gridcells objects variable
         self.gridcell_objs: list[grd] = None
-
-        #
-        # Set multiprocessing method
-        # spawn: Starts a fresh, thread-safe Python interpreter (default on Windows/macOS).
-        #
-        mp.set_start_method("spawn", force=True)
 
         # If user set an existing run output folder, check if it is valid
         if existing_output_folder is not None:
@@ -406,7 +399,7 @@ class CAETE:
                     raise FileNotFoundError(error_msg)
             # Ask climatology
             climatology = questionary.select(
-                "Sombrero contains different sombrero_climatologies! Please choose one:",
+                "Sombrero contains different climatologies! Please choose one:",
                 choices=[c for c in sombrero_climatologies]
             ).ask()
             if not climatology:
@@ -631,8 +624,13 @@ class CAETE:
     @staticmethod
     def _apply_func_to_gridcell_objs(gridcell_objs: list, func):
         if len(gridcell_objs) > 1:
+            
+            # Set multiprocessing method = spawn (Starts a fresh, thread-safe
+            # ... Python interpreter (default on Windows/macOS).
+            ctx = mp.get_context("spawn")
+            
             processes = min(len(gridcell_objs), os.cpu_count() or 1)
-            with mp.Pool(processes=processes) as pool:
+            with ctx.Pool(processes=processes) as pool:
                 gridcell_objs = pool.map(func, gridcell_objs)
         else:
             gridcell_objs = list(map(func, gridcell_objs))
@@ -910,79 +908,3 @@ class CAETE:
 
         elapsed_time = time.perf_counter() - t0
         logger.success(f"Execution of experiment finished after {self._format_duration(elapsed_time)}")
-
-
-if __name__ == "__main__":
-    c = CAETE(existing_output_folder = "/home/luanabeckerdaluz/git/CAETE/outputs/kkk")
-    # c = CAETE()
-
-
-    # # Soil spinup
-    # c.run_soil_spinup()
-    # c.save_gridcells_state("soil_spinup_post_state.pkz")
-
-
-    # # Main spinup 1
-    # c.run_main_spinup_1(
-    #     pkz_file_prefix = "spin1",
-    #     # start_date = '19790101',
-    #     # end_date = '19891231',
-    #     # loops = 5,
-    #     start_date = '19790101',
-    #     end_date = '19800530',
-    #     loops = 2,
-    #     fix_co2_year = '1980',
-    #     save_pkzs = True
-    # )
-    # c.save_gridcells_state("main_spinup_1_post_state.pkz")
-
-
-    # # Main spinup 2
-    # c.load_gridcells_state("main_spinup_1_post_state.pkz")
-    # c.run_main_spinup_2(
-    #     pkz_file_prefix = "spin2",
-    #     # start_date = '19790101',
-    #     # end_date = '19891231',
-    #     # loops = 35,
-    #     start_date = '19790101',
-    #     end_date = '19800530',
-    #     loops = 2,
-    #     fix_co2_year = '1980',
-    #     save_pkzs = True
-    # )
-    # c.save_gridcells_state("main_spinup_2_post_state.pkz")
-
-
-    # # Run experiment 1
-    # dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.pbz2_inputs_folder_path.parts else rbrk[1]
-    # dates_ranges = dates_ranges[0:1]
-
-    # c.load_gridcells_state("main_spinup_1_post_state.pkz")
-    # c.run_experiment(
-    #     save_pkzs = True,
-    #     pkz_file_prefix = "exp1",
-    #     run_break_dates_ranges = dates_ranges
-    # )
-    # c.save_gridcells_state("state_post_experiment_1.pkz")
-
-
-    # Run experiment 2
-    dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.pbz2_inputs_folder_path.parts else rbrk[1]
-    dates_ranges = dates_ranges[1:3]
-
-    c.load_gridcells_state("main_spinup_1_post_state.pkz")
-    c.run_experiment(
-        save_pkzs = True,
-        save_pkz_file_prefix = "exp3",
-        run_break_dates_ranges = dates_ranges
-    )
-    c.save_gridcells_state("state_post_experiment_2.pkz")
-
-
-
-
-    # c.change_clim_daily_co2 = -200
-    # c.change_clim_daily_prec = -200
-
-
-
