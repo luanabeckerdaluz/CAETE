@@ -22,8 +22,8 @@ import multiprocessing as mp
 from pathlib import Path
 import joblib
 import numpy as np
-from post_processing import write_h5
-import h52nc
+from other.post_processing import write_h5
+import other.h52nc as h52nc
 
 from parameters import BASE_RUN, ATTR_FILENAME, run_path, pls_path
 

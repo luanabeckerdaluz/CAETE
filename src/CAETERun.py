@@ -69,7 +69,7 @@ import plsgen as pls
 project_root = Path(__file__).resolve().parents[1]
 
 
-class CAETE:
+class CAETERun:
     def __init__(self, existing_output_folder: str = None):
         # Number of PLS
         self.npls = gp.npls

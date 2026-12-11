@@ -467,11 +467,11 @@ if __name__ == "__main__":
     import time
 
     if allom:
-        from post_processing import write_h5_allom
-        from h52nc import h52nc_allom
+        from other.post_processing import write_h5_allom
+        from other.h52nc import h52nc_allom
     else:
-        from post_processing import write_h5
-        from h52nc import h52nc
+        from other.post_processing import write_h5
+        from other.h52nc import h52nc
 
     n_proc = mp.cpu_count()
 

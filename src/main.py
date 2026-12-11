@@ -1,4 +1,4 @@
-from run_class import CAETE
+from CAETERun import CAETE
 from caete import rbrk
 import os
 
@@ -11,11 +11,11 @@ os.environ.setdefault(
 # WARNING!
 #
 # Please place your code inside this if condition. Otherwise multiprocessing will wpawn
-# ... CAETE class again when running multiple gridcells
+# ... CAETERun class again when running multiple gridcells
 #
 if __name__ == "__main__":
-    # c = CAETE(existing_output_folder = "/home/luanabeckerdaluz/git/CAETE/outputs/ll")
-    c = CAETE()
+    # c = CAETERun(existing_output_folder = "/home/luanabeckerdaluz/git/CAETE/outputs/ll")
+    c = CAETERun()
 
 
     # Soil spinup

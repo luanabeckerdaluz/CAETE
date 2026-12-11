@@ -27,7 +27,7 @@ import cftime
 import datetime
 import pandas as pd
 # import tables as tb
-import template_tables as tt
+import other.template_tables as tt
 from caete_module import global_par as gp
 
 

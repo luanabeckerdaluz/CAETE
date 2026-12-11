@@ -1,6 +1,6 @@
 
-import pktocsv_allspins as p 
-import time_series as t
+import other.post_processing.pktocsv_allspins as p 
+import other.post_processing.time_series as t
 import os
 import joblib
 import pandas as pd
@@ -28,8 +28,9 @@ while True:
         grd = '183-257'
         break
     elif grd_acro == 'AFL':
-        grd = '199-248'
-        break
+       grd = '199-248'
+       break
+    
     else:
         print('This acronym does not correspond')
         break
@@ -76,15 +77,15 @@ for run_name in run_names:
 
     for lev in idx1:
         area_TS = area[lev, :]
-        print(f"lev: {lev}, area_TS length: {len(area_TS)}")
+        # print(f"lev: {lev}, area_TS length: {len(area_TS)}")
 
         idxT1 = pd.date_range(start=start_date, end=end_date, freq='D')    
-        print('')
-        print('')
-        print(f"idxt1: {idxT1}")
-        print('')
-        print('')
-        print(f'len area_TS {len(area_TS)} len idxT1 {len(idxT1)}')
+        # print('')
+        # print('')
+        # print(f"idxt1: {idxT1}")
+        # print('')
+        # print('')
+        # print(f'len area_TS {len(area_TS)} len idxT1 {len(idxT1)}')
 
         assert len(area_TS) == len(idxT1), "Length mismatch between area_TS and idxT1"
 

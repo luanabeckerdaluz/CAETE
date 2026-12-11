@@ -21,26 +21,43 @@ import shutil
 import multiprocessing as mp
 from pathlib import Path
 import joblib
-from post_processing import write_h5
-import h52nc
+from other.post_processing import write_h5
+import other.h52nc as h52nc
 
 from parameters import BASE_RUN, ATTR_FILENAME, run_path, pls_path
 
-# Experiment - nCO2 No eCO2 - HISTORICAL
+while True:
+    afex_treat = input("N, P ou NP: ")
+    afex_treat = afex_treat.upper()
+    if afex_treat in ['N', 'P', 'NP']:
+        break
+
+with open("afex.cfg", mode='w') as fh:
+    fh.writelines([f"{afex_treat}\n", ])
+
+
 assert run_path.exists(), "Wrong path to initial conditions"
 assert pls_path.exists(), "Wrong path to Attributes Table"
+
+# Experiment - AFEX X
+
+# new outputs folder
+dump_folder = Path(f"{BASE_RUN}_afex_{afex_treat}")
 
 with open(run_path, 'rb') as fh:
     init_conditions = joblib.load(fh)
 
-# new outputs folder
-dump_folder = Path(f"{BASE_RUN}_nCO2")
-
 for gridcell in init_conditions:
     gridcell.clean_run(dump_folder, "init_cond")
 
-h52nc.EXPERIMENT = "nCO2"
+h52nc.set_historical_stime(new_descr=False)
+h52nc.EXPERIMENT = f"AFEX_{afex_treat}"
 from caete import run_breaks_hist as rb
+# h52nc.custom_rbrk(rb)
+
+print(f"Calendar is {h52nc.CALENDAR}")
+print(f"Time_UNITS  are {h52nc.TIME_UNITS}")
+print(f"EXPERIMENT is {h52nc.EXPERIMENT}")
 
 
 def zip_gridtime(grd_pool, interval):
@@ -51,7 +68,7 @@ def zip_gridtime(grd_pool, interval):
 
 
 def apply_funX(grid, brk):
-    grid.run_caete(brk[0], brk[1], fix_co2="1980")
+    grid.run_caete(brk[0], brk[1], afex=True)
     return grid
 
 

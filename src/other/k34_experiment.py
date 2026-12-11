@@ -12,7 +12,7 @@ import pandas as pd
 import cftime as cf
 import caete as mod
 import plsgen as pls
-from aux_plot import get_var
+from other.aux_plot import get_var
 
 #
 

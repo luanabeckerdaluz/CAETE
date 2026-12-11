@@ -14,7 +14,7 @@ import pandas as pd
 import cftime as cf
 
 import plsgen as pls
-from aux_plot import get_var
+from other.aux_plot import get_var
 
 # Get the number of PLSs from user input
 npls = input('How many PLSs? ')

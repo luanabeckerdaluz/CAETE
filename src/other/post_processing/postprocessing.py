@@ -1,5 +1,5 @@
-import pktocsv_allspins as p 
-import src.post_processing.time_series as t
+import other.post_processing.pktocsv_allspins as p 
+import other.post_processing.time_series as t
 import os
 import joblib
 import pandas as pd

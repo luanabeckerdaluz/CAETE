@@ -24,7 +24,7 @@ from pandas import date_range
 import cftime
 from netCDF4 import Dataset as dt
 
-from post_processing import cf_date2str, str2cf_date
+from other.post_processing import cf_date2str, str2cf_date
 from caete_module import global_par as gp
 from caete import NO_DATA, print_progress, rbrk
 

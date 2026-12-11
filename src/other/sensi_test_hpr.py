@@ -22,29 +22,35 @@ import multiprocessing as mp
 from pathlib import Path
 import joblib
 import numpy as np
-from post_processing import write_h5
-import h52nc
+from other.post_processing import write_h5
+import other.h52nc as h52nc
 
 from parameters import BASE_RUN, ATTR_FILENAME, run_path, pls_path
-# Experiment - p4 Temperature + 4 - HISTORICAL
+
+# Experiment - hpr Precipitation halving - HISTORICAL
 
 
 assert run_path.exists(), "Wrong path to initial conditions"
 assert pls_path.exists(), "Wrong path to Attributes Table"
 
+
 with open(run_path, 'rb') as fh:
     init_conditions = joblib.load(fh)
 
 # new outputs folder
-dump_folder = Path(f"{BASE_RUN}_p4")
+dump_folder = Path(f"{BASE_RUN}_hpr")
 
 for gridcell in init_conditions:
     gridcell.clean_run(dump_folder, "init_cond")
-    gridcell.tas += 4.0
+    gridcell.pr -= gridcell.pr * 0.5
+    # prevent negative values
+    gridcell.pr[np.where(gridcell.pr < 0.0)[0]] = 0.0
+    assert np.all(gridcell.pr >= 0.0)
 
-h52nc.EXPERIMENT = "p4"
+h52nc.EXPERIMENT = "hpr"
+
 from caete import run_breaks_hist as rb
-# h52nc.custom_rbrk(rb)
+
 
 def zip_gridtime(grd_pool, interval):
     res = []
