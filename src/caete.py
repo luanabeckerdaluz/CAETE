@@ -1605,7 +1605,7 @@ class grd:
 
                 self.flush_data = self._flush_output(
                     (start_index, end_index))
-                pkz_filename = f"{pkz_file_prefix}_{self.run_counter:02d}.pkz"
+                pkz_filename = f"{pkz_file_prefix}__{(s+1):02d}__{start_date}_{end_date}.pkz"
                 pkz_filepath = self.out_dir / pkz_filename
 
                 sv = Thread(
@@ -2151,7 +2151,7 @@ class grd:
                     sv.join()
                 
                 self.flush_data = self._flush_output_allom((start_index, end_index))
-                pkz_filename = f"{pkz_file_prefix}__{s:02d}__{start_date}_{end_date}.pkz"
+                pkz_filename = f"{pkz_file_prefix}__{(s+1):02d}__{start_date}_{end_date}.pkz"
                 pkz_filepath = self.out_dir / pkz_filename
 
                 sv = Thread(

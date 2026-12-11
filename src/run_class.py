@@ -4,9 +4,12 @@
 
 from loguru import logger
 import sys
+import os
+from pathlib import Path
 
 LOG_FORMAT = "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{message}</level>"
 # "<cyan>{function}</cyan> - "
+_CONFIGURED_LOG_FILES: set[tuple[int, str]] = set()
 
 # Remove default handler to avoid duplicated logs
 logger.remove()
@@ -14,15 +17,37 @@ logger.remove()
 # Set logger for console (terminal) with colors
 logger.add(sys.stderr, format=LOG_FORMAT, colorize=True, level="DEBUG")
 
+def setup_worker_file_logger(log_file_path: Path) -> None:
+    if not log_file_path:
+        return
+
+    log_path = Path(log_file_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved = str(log_path.resolve())
+    key = (os.getpid(), resolved)
+
+    if key in _CONFIGURED_LOG_FILES:
+        return
+
+    logger.add(
+        resolved,
+        format=LOG_FORMAT,
+        colorize=False,
+        encoding="utf-8",
+        mode="a",
+        level="DEBUG",
+        enqueue=True
+    )
+    _CONFIGURED_LOG_FILES.add(key)
 
 
-from pathlib import Path
+
+
 import copy
 import re
 from functools import partial
 import math
 import multiprocessing as mp
-import os
 import _pickle as pkl
 from random import shuffle
 import shutil
@@ -36,7 +61,6 @@ from caete_module import global_par as gp
 from caete import grd, npls, rbrk
 from caete_utils import read_pls_table
 import plsgen as pls
-
 
 
 #
@@ -138,7 +162,8 @@ class CAETE:
             # At this point, loaded output folder is valid, because it contains
             # ... PLS table CSV file and the last state file. So, load these files
             self.run_outputs_path = new_run_outputs_path
-            self._init_log_file()
+            self.log_file_path = self.run_outputs_path / self.log_filename
+            setup_worker_file_logger(self.log_file_path)
             self.pls_table_path = pls_table_path
             self.pls_table = self._load_existing_pls_table(self.pls_table_path)
             self.pls_table_traits = self.pls_table.shape[0]
@@ -154,7 +179,8 @@ class CAETE:
             self._ask_gridcells()
             self._ask_input_data()
             self._create_run_output_folder()
-            self._init_log_file()
+            self.log_file_path = self.run_outputs_path / self.log_filename
+            setup_worker_file_logger(self.log_file_path)
             self._create_pls_table()
             self._start_gridcells_objects()
 
@@ -230,11 +256,6 @@ class CAETE:
 
     def _create_run_output_folder(self):
         self.run_outputs_path.mkdir(parents=True, exist_ok=True)
-
-    def _init_log_file(self):
-        # Setup logger file
-        self.log_file_path = self.run_outputs_path / self.log_filename
-        logger.add(self.log_file_path, format=LOG_FORMAT, colorize=False, encoding="utf-8", mode="a", level="DEBUG")
 
     def _format_duration(self, seconds: float) -> str:
         if seconds >= 3600:
@@ -622,7 +643,7 @@ class CAETE:
     # -------------------------------------
 
     @staticmethod
-    def _apply_func_to_gridcell_objs(gridcell_objs: list, func):
+    def _apply_func_to_gridcell_objs(gridcell_objs: list, func, log_file_path: Path):
         if len(gridcell_objs) > 1:
             
             # Set multiprocessing method = spawn (Starts a fresh, thread-safe
@@ -630,8 +651,15 @@ class CAETE:
             ctx = mp.get_context("spawn")
             
             processes = min(len(gridcell_objs), os.cpu_count() or 1)
-            with ctx.Pool(processes=processes) as pool:
+            with ctx.Pool(
+                processes = processes,
+                initializer = setup_worker_file_logger,
+                initargs=(log_file_path,),
+            ) as pool:
                 gridcell_objs = pool.map(func, gridcell_objs)
+
+            # Complete logger semaphores
+            logger.complete()
         else:
             gridcell_objs = list(map(func, gridcell_objs))
 
@@ -671,7 +699,8 @@ class CAETE:
                 tsoil = self.tsoil,
                 ssoil = self.ssoil,
                 hsoil = self.hsoil
-            )
+            ),
+            log_file_path = self.log_file_path
         )
 
         elapsed_time = time.perf_counter() - t0
@@ -718,7 +747,8 @@ class CAETE:
                 self._apply_soil_spinup,
                 start_date = start_date,
                 end_date = end_date
-            )
+            ),
+            log_file_path = self.log_file_path
         )
 
         # Always after initialize gridcells or run spinup or experiment, save
@@ -779,7 +809,8 @@ class CAETE:
                 fix_co2_year = fix_co2_year,
                 save_pkzs = save_pkzs,
                 show_progress_bar = False if len(self.gridcell_objs) > 1 else True
-            )
+            ),
+            log_file_path = self.log_file_path
         )
 
         # Always after initialize gridcells or run spinup or experiment, save
@@ -843,7 +874,8 @@ class CAETE:
                 fix_co2_year = fix_co2_year,
                 save_pkzs = save_pkzs,
                 show_progress_bar = False if len(self.gridcell_objs) > 1 else True
-            )
+            ),
+            log_file_path = self.log_file_path
         )
 
         # Always after initialize gridcells or run spinup or experiment, save
@@ -899,7 +931,8 @@ class CAETE:
                     pkz_file_prefix = pkz_file_prefix,
                     save_pkzs = save_pkzs,
                     show_progress_bar = False if len(self.gridcell_objs) > 1 else True
-                )
+                ),
+                log_file_path = self.log_file_path
             )
 
         # Always after initialize gridcells or run spinup or experiment, save

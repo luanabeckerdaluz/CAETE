@@ -1,6 +1,11 @@
 from run_class import CAETE
 from caete import rbrk
+import os
 
+os.environ.setdefault(
+    "PYTHONWARNINGS",
+    "ignore:resource_tracker:UserWarning",
+)
 
 #
 # WARNING!
