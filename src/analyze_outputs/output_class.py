@@ -55,15 +55,19 @@ def _list_all_pkz_files_from_gridcell(gridcell_folderpath: Path):
 
     """Function to list all pkz files from a gridcell folder."""
 
-    spin_filename_format = re.compile(r"spin(\d+)\.pkz$")
+    # spin_filename_format = re.compile(r"spin(\d+)\.pkz$")
+
+    # TODO ver formato?
+    
+    spin_filename_format = re.compile(r".*\.pkz$")
     
     # List all pkz files from a gridcell folder
     files = []
     for path in gridcell_folderpath.iterdir():
         match = spin_filename_format.fullmatch(path.name)
         if match:
-            files.append((int(match.group(1)), path))
-    files = [path for _, path in sorted(files)]
+            files.append(path)
+    files = sorted(files)
 
     return files
 
@@ -90,10 +94,11 @@ def _list_experiment_or_spinup_pkz_files_from_gridcell(gridcell_folderpath: Path
     pkzs_experiment_filenames = []
     pkzs_spinup_filenames = []
     for f in all_pkz_files:
-        m = re.search(r'spin(\d+)\.pkz', f.name)
-        if m and int(m.group(1)) >= first_pkz_id__experiment:
+        # m = re.search(r'spin(\d+)\.pkz', f.name)
+        # if m and int(m.group(1)) >= first_pkz_id__experiment:
+        if "exp" in f.name:
             pkzs_experiment_filenames.append(f)
-        else:
+        elif "spin" in f.name:
             pkzs_spinup_filenames.append(f)
 
     # Return experiment or spinup pkz filepaths
@@ -281,7 +286,7 @@ class CAETEOutputs:
         # Set logger for console (terminal) with colors
         logger.add(sys.stderr, format=log_format, colorize=True, level="DEBUG")
         # Set logger for file (without colors)
-        logger.add(logfile_name, format=log_format, colorize=False, mode="w", level="DEBUG")
+        logger.add(logfile_name, format=log_format, colorize=False, mode="a", level="DEBUG")
 
         # Set pkzs infos
         self.number_of_pkz_files_per_gridcell = 73
@@ -341,8 +346,6 @@ class CAETEOutputs:
 
     def _validate_caete_output_folder(self) -> bool:
         has_pls_attrs_csv = False
-        has_state_end_pkz = False
-        has_state_start_pkz = False
         has_gridcell_dir = False
 
         for entry in self.output_folder_path.iterdir():
@@ -350,17 +353,11 @@ class CAETEOutputs:
             if entry.is_file():
                 if name.startswith("pls_attrs-") and name.endswith(".csv"):
                     has_pls_attrs_csv = True
-                elif name.startswith("CAETE_STATE_END") and name.endswith(".pkz"):
-                    has_state_end_pkz = True
-                elif name.startswith("CAETE_STATE_START") and name.endswith(".pkz"):
-                    has_state_start_pkz = True
             elif entry.is_dir() and name.startswith("gridcell"):
                 has_gridcell_dir = True
 
             if (
                 has_pls_attrs_csv
-                and has_state_end_pkz
-                and has_state_start_pkz
                 and has_gridcell_dir
             ):
                 return True
@@ -390,13 +387,10 @@ class CAETEOutputs:
             if len(all_pkz_files) != self.number_of_pkz_files_per_gridcell:
                 invalid_gridcell_folders.append(gridcell_id)
 
-                error_msg = f"Invalid gridcell folder '{gridcell_id}'! This folder should contain {self.number_of_pkz_files_per_gridcell} pkz files but it contains {len(all_pkz_files)}"
-                logger.error(error_msg)
-
-        if len(invalid_gridcell_folders) > 0:
-            error_msg = f"Invalid gridcell folders: '{invalid_gridcell_folders}'! This folders contains less than {self.number_of_pkz_files_per_gridcell} pkz files"
-            logger.error(error_msg)
-            raise ValueError(error_msg)
+        # if len(invalid_gridcell_folders) > 0:
+        #     error_msg = f"Invalid gridcell folders: '{invalid_gridcell_folders}'! This folders contains less than {self.number_of_pkz_files_per_gridcell} pkz files"
+        #     logger.error(error_msg)
+        #     raise ValueError(error_msg)
 
         return True
 
@@ -1019,6 +1013,7 @@ def main() -> None:
     }
 
 
+    # TODO filtrar AVAILABLE_OUTPUT_VARIABLES 
 
 
     # Print Header
@@ -1028,7 +1023,6 @@ def main() -> None:
     print(f"\n{green}╭──────────────────────────────────────────────╮")
     print(f"│{reset}  {bold}🌿 CAETÊ · Output Post-Processing{reset}           {green}│")
     print(f"╰──────────────────────────────────────────────╯{reset}\n")
-
 
     # Automatically finds the outputs/ folder
     outputs_path: Path | None = None
