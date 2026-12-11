@@ -1,4 +1,4 @@
-from CAETERun import CAETE
+from CAETERun import CAETERun
 from caete import rbrk
 import os
 
@@ -14,56 +14,56 @@ os.environ.setdefault(
 # ... CAETERun class again when running multiple gridcells
 #
 if __name__ == "__main__":
-    # c = CAETERun(existing_output_folder = "/home/luanabeckerdaluz/git/CAETE/outputs/ll")
-    c = CAETERun()
+    c = CAETERun(existing_output_folder = "/home/luanabeckerdaluz/git/CAETE/outputs/ll")
+    # c = CAETERun()
 
 
-    # Soil spinup
-    c.run_soil_spinup()
-    c.save_gridcells_state("soil_spinup_post_state.pkz")
+    # # Soil spinup
+    # c.run_soil_spinup()
+    # # c.save_gridcells_state("soil_spinup_post_state.pkz")
 
 
-    # Main spinup 1
-    c.run_main_spinup_1(
-        pkz_file_prefix = "spin1",
-        # start_date = '19790101',
-        # end_date = '19891231',
-        # loops = 5,
-        start_date = '19790101',
-        end_date = '19800530',
-        loops = 2,
-        fix_co2_year = '1980',
-        save_pkzs = True
-    )
-    c.save_gridcells_state("main_spinup_1_post_state.pkz")
+    # # Main spinup 1
+    # c.run_main_spinup_1(
+    #     pkz_file_prefix = "spin1",
+    #     # start_date_str = '19790101',
+    #     # end_date_str = '19891231',
+    #     # loops = 5,
+    #     start_date_str = '19030101',
+    #     end_date_str = '20180530',
+    #     loops = 2,
+    #     fix_co2_year = '1980',
+    #     save_pkzs = True
+    # )
+    # # c.save_gridcells_state("main_spinup_1_post_state.pkz")
 
 
     # # Main spinup 2
     # # c.load_gridcells_state("main_spinup_1_post_state.pkz")
     # c.run_main_spinup_2(
     #     pkz_file_prefix = "spin2",
-    #     # start_date = '19790101',
-    #     # end_date = '19891231',
+    #     # start_date_str = '19790101',
+    #     # end_date_str = '19891231',
     #     # loops = 35,
-    #     start_date = '19790101',
-    #     end_date = '19800530',
+    #     start_date_str = '19200101',
+    #     end_date_str = '20150530',
     #     loops = 2,
     #     fix_co2_year = '1980',
     #     save_pkzs = True
     # )
-    # c.save_gridcells_state("main_spinup_2_post_state.pkz")
+    # # c.save_gridcells_state("main_spinup_2_post_state.pkz")
 
 
-    # # Run experiment 1
-    # dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.pbz2_inputs_folder_path.parts else rbrk[1]
-    # dates_ranges = dates_ranges[0:1]
+    # Run experiment 1
+    dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.pbz2_inputs_folder_path.parts else rbrk[1]
+    dates_ranges = dates_ranges[0:5]
 
-    # c.load_gridcells_state("main_spinup_2_post_state.pkz")
-    # c.run_experiment(
-    #     save_pkzs = True,
-    #     pkz_file_prefix = "exp1",
-    #     run_break_dates_ranges = dates_ranges
-    # )
+    c.load_gridcells_state("main_spinup_2_post_state.pkz")
+    c.run_experiment(
+        save_pkzs = True,
+        pkz_file_prefix = "exp1",
+        run_break_dates_ranges = dates_ranges
+    )
     # c.save_gridcells_state("state_post_experiment_1.pkz")
 
 

@@ -53,6 +53,7 @@ from random import shuffle
 import shutil
 import time
 import bz2
+import cftime
 import joblib
 import numpy as np
 import questionary
@@ -118,8 +119,8 @@ class CAETERun:
         self.pls_table_path: Path = None
         self.pls_table_traits = None
 
-        # Init input check flag
-        self.input_data_was_checked = False
+        # Set date format
+        self.caete_date_format = '%Y%m%d'
 
         # Init gridcells objects variable
         self.gridcell_objs: list[grd] = None
@@ -162,14 +163,25 @@ class CAETERun:
             # At this point, loaded output folder is valid, because it contains
             # ... PLS table CSV file and the last state file. So, load these files
             self.run_outputs_path = new_run_outputs_path
+
+            # Setup lof file to the log inside this loaded folder
             self.log_file_path = self.run_outputs_path / self.log_filename
             setup_worker_file_logger(self.log_file_path)
+
+            # Load existing pls table
             self.pls_table_path = pls_table_path
             self.pls_table = self._load_existing_pls_table(self.pls_table_path)
             self.pls_table_traits = self.pls_table.shape[0]
             self.npls = self.pls_table.shape[1]
+
+            # Load gridcells state
             self.load_gridcells_state(self.last_state_pkz_filename)
+
+            # Read run name from output folder
             self.run_name = self.run_outputs_path.name
+
+            # Load stime
+            self.stime = self.gridcell_objs[0].stime
 
         # Otherwise, let's create a new run output folder.
         # So, ask user for run_name, region/gridcells and input data
@@ -491,10 +503,6 @@ class CAETERun:
             for n in ("theta_sat", "psi_sat", "soil_text")
         )
 
-
-        # TODO check inputs
-        # self._check_climatology_inputs_for_gridcells_and_dates
-
         # Set self input variables:
         self.tsoil = tsoil
         self.ssoil = ssoil
@@ -506,37 +514,89 @@ class CAETERun:
         self.clim_metadata_filepath = clim_metadata_filepath
         self.run_breaks = run_breaks
 
-    def _check_climatology_inputs_for_gridcells_and_dates(self):
+    def _validate_start_and_end_dates_strings(self, start_date_str: str, end_date_str: str):
+        # Try to convert start date
+        try:
+            start_date_cftime = cftime.datetime.strptime(start_date_str, self.caete_date_format, calendar="standard")
+        except (ValueError, TypeError) as exc:
+            error_msg = f"Invalid start date '{start_date_str}'. Expected format is 'YYYY-MM-DD'."
+            logger.error(error_msg)
+            raise ValueError(error_msg) from exc
+
+        # Try to convert end date
+        try:
+            end_date_cftime = cftime.datetime.strptime(end_date_str, self.caete_date_format, calendar="standard")
+        except (ValueError, TypeError) as exc:
+            error_msg = f"Invalid end date '{end_date_str}'. Expected format is 'YYYY-MM-DD'."
+            logger.error(error_msg)
+            raise ValueError(error_msg) from exc
+
+        return start_date_cftime, end_date_cftime
+
+    def _check_climatology_inputs_for_gridcells_and_dates(self, start_date_str: str = None,
+                                                          end_date_str: str = None,
+                                                          check_dates: bool = True):
+
+        if check_dates is True and (start_date_str is None or end_date_str is None):
+            error_msg = "INTERNAL ERROR: When 'check_dates' is True, you must set 'start_date_str' and 'end_date_str' parameters!"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
 
         logger.info("Checking if pbz2 input data is available for all gridcells...")
 
-        # #
-        # # Check missing pbz2 input data
-        # #
+        # Check if pbz2 files are available for current self.gridcells
 
-        # missing_pbz2_gridcells_ids = []
-        # for grid in self.gridcell_objs:
-        #     gridcell_input_file_path = self.pbz2_inputs_folder_path / f"input_data_{grid.xyname}.pbz2"
-        #     if not gridcell_input_file_path.exists():
-        #         missing_pbz2_gridcells_ids.append(grid.xyname)
+        # Check missing pbz2 input data
+        missing_pbz2_gridcells_ids = []
+        for grid in self.gridcell_objs:
+            if not grid.input_fpath.exists():
+                missing_pbz2_gridcells_ids.append(grid.xyname)
 
-        # if len(missing_pbz2_gridcells_ids) > 0:
-        #     error_msg = "Input file 'input_data_...pbz2' is not available for "
-        #     if len(missing_pbz2_gridcells_ids) > 5:
-        #         error_msg = error_msg + f"{len(missing_pbz2_gridcells_ids)} gridcells!"
-        #     else:
-        #         error_msg = error_msg + f"gridcells {missing_pbz2_gridcells_ids}"
-        #     logger.error(error_msg)
-        #     raise ValueError(error_msg)
+        if len(missing_pbz2_gridcells_ids) > 0:
+            error_msg = "Input file 'input_data_...pbz2' is missing for "
+            if len(missing_pbz2_gridcells_ids) > 5:
+                error_msg = error_msg + f"{len(missing_pbz2_gridcells_ids)} gridcells!"
+            else:
+                error_msg = error_msg + f"gridcells {missing_pbz2_gridcells_ids}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
 
 
-        #
-        # TODO Check input dates
-        #
+        # Only check if start and end dates are available on input data if check_dates == True
+        if check_dates:
 
+            # Validate and convert parameters dates strings to cftime dates
+            start_date_str_cftime, end_date_str_cftime = self._validate_start_and_end_dates_strings(start_date_str, end_date_str)
 
-        # input data was checked!
-        self.input_data_was_checked = True
+            # Climate dates integers from stime
+            clim_first_date_int = self.stime['time_index'][0]
+            clim_last_date_int = self.stime['time_index'][-1]
+
+            # Convert climate dates to cftime objects
+            clim_start_date_cftime = cftime.num2date(clim_first_date_int, self.stime['units'], self.stime['calendar'])
+            clim_end_date_cftime = cftime.num2date(clim_last_date_int, self.stime['units'], self.stime['calendar'])
+
+            # Convert climate dates to strings
+            clim_first_date_str = clim_start_date_cftime.strftime(self.caete_date_format)
+            clim_last_date_str = clim_end_date_cftime.strftime(self.caete_date_format)
+
+            error_messages = []
+
+            # Check if start date that user set is earlier than climate first available date
+            if start_date_str_cftime < clim_start_date_cftime:
+                error_msg = f"Run start date ({start_date_str}) is earlier than climate first available date ({clim_first_date_str})."
+                error_messages.append(error_msg)
+
+            # Check if end date that user set is later than last climate last available date
+            if end_date_str_cftime > clim_end_date_cftime:
+                error_msg = f"Run end date ({end_date_str}) is later than climate last available date ({clim_last_date_str})."
+                error_messages.append(error_msg)
+
+            if len(error_messages) > 0:
+                logger.error(error_messages)
+                raise ValueError(error_messages)
+
+        # At this point, run date range (for spinups or run experiment) are valid
 
         logger.success("All pbz2 input data files are available for all gridcells!")
 
@@ -645,11 +705,11 @@ class CAETERun:
     @staticmethod
     def _apply_func_to_gridcell_objs(gridcell_objs: list, func, log_file_path: Path):
         if len(gridcell_objs) > 1:
-            
+
             # Set multiprocessing method = spawn (Starts a fresh, thread-safe
             # ... Python interpreter (default on Windows/macOS).
             ctx = mp.get_context("spawn")
-            
+
             processes = min(len(gridcell_objs), os.cpu_count() or 1)
             with ctx.Pool(
                 processes = processes,
@@ -707,8 +767,9 @@ class CAETERun:
         logger.success(f"Gridcells objects were started successfully after {self._format_duration(elapsed_time)}")
 
         # Check if climatology input data is available for all gridcells
-        if not self.input_data_was_checked:
-            self._check_climatology_inputs_for_gridcells_and_dates()
+
+        # Check if gridcells climate pbz2 inputs are available and dates are valid
+        self._check_climatology_inputs_for_gridcells_and_dates(check_dates = False)
 
         # Always after initialize gridcells or run spinup or experiment, save
         # ...gridcells objects last state
@@ -719,24 +780,26 @@ class CAETERun:
     # ----------------------------
 
     @staticmethod
-    def _apply_soil_spinup(grid: grd, start_date: str = '19790101',
-                        end_date: str = '19830101') -> grd:
+    def _apply_soil_spinup(grid: grd, start_date_str: str, end_date_str: str) -> grd:
 
         """pre-spinup use some outputs of daily budget (water, litter C, N and P) to start soil organic pools"""
 
+        # # Convert start and end dates from "YYYY-MM-DD" to "YYYYMMDD" format
+        # start_date_str = start_date_str.replace("-", "")
+        # end_date_str = end_date_str.replace("-", "")
+
         w, ll, cwd, rl, lnc = grid.bdg_spinup(
-            start_date = start_date, end_date = end_date)
+            start_date = start_date_str, end_date = end_date_str)
 
         grid.sdc_spinup(w, ll, cwd, rl, lnc)
 
         return grid
 
-    def run_soil_spinup(self, start_date: str = '19790101',
-                        end_date: str = '19830101') -> list:
+    def run_soil_spinup(self, start_date_str: str = '19790101',
+                        end_date_str: str = '19830101') -> list:
 
-        # Check if climatology input data is available for all gridcells
-        if not self.input_data_was_checked:
-            self._check_climatology_inputs_for_gridcells_and_dates()
+        # Check if gridcells climate pbz2 inputs are available and dates are valid
+        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
 
         logger.info("Running soil spinup...")
         t0 = time.perf_counter()
@@ -745,8 +808,8 @@ class CAETERun:
             self.gridcell_objs,
             func = partial(
                 self._apply_soil_spinup,
-                start_date = start_date,
-                end_date = end_date
+                start_date_str = start_date_str,
+                end_date_str = end_date_str
             ),
             log_file_path = self.log_file_path
         )
@@ -763,36 +826,39 @@ class CAETERun:
     # ------------------------------
 
     @staticmethod
-    def _apply_main_spinup_1(grid: grd, allom: bool, start_date: str,
-                            end_date: str, pkz_file_prefix: str,
+    def _apply_main_spinup_1(grid: grd, allom: bool, start_date_str: str,
+                            end_date_str: str, pkz_file_prefix: str,
                             loops: int, fix_co2_year: str,
                             save_pkzs: bool, show_progress_bar: bool) -> grd:
 
         """Runs spinup for each gridcell with no nutry cycle and no light competition"""
 
+        # # Convert start and end dates from "YYYY-MM-DD" to "YYYYMMDD" format
+        # start_date_str = start_date_str.replace("-", "")
+        # end_date_str = end_date_str.replace("-", "")
+
         if allom:
-            grid.run_caete_allom(start_date, end_date,
-                                pkz_file_prefix=pkz_file_prefix,
-                                spinup=loops, fix_co2=fix_co2_year, save=save_pkzs,
-                                show_progress_bar=show_progress_bar, nutri_cycle=False,
-                                light_competition=False)
+            grid.run_caete_allom(start_date = start_date_str, end_date = end_date_str,
+                                 pkz_file_prefix = pkz_file_prefix, spinup = loops,
+                                 fix_co2 = fix_co2_year, save = save_pkzs,
+                                 show_progress_bar = show_progress_bar,
+                                 nutri_cycle = False, light_competition = False)
         else:
-            grid.run_caete(start_date, end_date, pkz_file_prefix=pkz_file_prefix,
-                        spinup=loops, fix_co2=fix_co2_year, save=save_pkzs,
-                        show_progress_bar=show_progress_bar,
-                        nutri_cycle=False, light_competition=False)
+            grid.run_caete(start_date = start_date_str, end_date = end_date_str,
+                           pkz_file_prefix = pkz_file_prefix, spinup = loops,
+                           fix_co2 = fix_co2_year, save = save_pkzs,
+                           show_progress_bar = show_progress_bar,
+                           nutri_cycle = False, light_competition = False)
         return grid
 
-    def run_main_spinup_1(self, start_date: str = '19790101',
-                        end_date: str = '19891231',
+    def run_main_spinup_1(self, start_date_str: str = '19790101',
+                        end_date_str: str = '19891231',
                         pkz_file_prefix: str = "spin1",
                         loops: int = 5, fix_co2_year: str = '1980',
                         save_pkzs: bool = False) -> list:
 
-
-        # Check if climatology input data is available for all gridcells
-        if not self.input_data_was_checked:
-            self._check_climatology_inputs_for_gridcells_and_dates()
+        # Check if gridcells climate pbz2 inputs are available and dates are valid
+        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
 
         logger.info("Running main spinup 1...")
         t0 = time.perf_counter()
@@ -802,8 +868,8 @@ class CAETERun:
             func = partial(
                 self._apply_main_spinup_1,
                 allom = self.allom,
-                start_date = start_date,
-                end_date = end_date,
+                start_date_str = start_date_str,
+                end_date_str = end_date_str,
                 pkz_file_prefix = pkz_file_prefix,
                 loops = loops,
                 fix_co2_year = fix_co2_year,
@@ -826,37 +892,40 @@ class CAETERun:
 
     @staticmethod
     def _apply_main_spinup_2(grid: grd, allom: bool, allom_nutri: bool,
-                            start_date: str, end_date: str,
-                            pkz_file_prefix: str, loops: int,
-                            show_progress_bar: bool, fix_co2_year: str,
-                            save_pkzs: bool) -> grd:
+                             start_date_str: str, end_date_str: str,
+                             pkz_file_prefix: str, loops: int,
+                             show_progress_bar: bool, fix_co2_year: str,
+                             save_pkzs: bool) -> grd:
 
         """Runs main spinup 2 for each gridcell with light competition. Nutrient cycle on from this spinup onwards when allom_nutri (option 3), as in the classic version: the first spinup has no limitation"""
 
+        # # Convert start and end dates from "YYYY-MM-DD" to "YYYYMMDD" format
+        # start_date_str = start_date_str.replace("-", "")
+        # end_date_str = end_date_str.replace("-", "")
+
         if allom:
-            grid.run_caete_allom(start_date, end_date, spinup=loops,
-                                pkz_file_prefix=pkz_file_prefix,
-                                fix_co2=fix_co2_year, save=save_pkzs,
-                                show_progress_bar = show_progress_bar,
-                                nutri_cycle=allom_nutri, light_competition=True)
+            grid.run_caete_allom(start_date = start_date_str, end_date = end_date_str,
+                                 spinup = loops, pkz_file_prefix = pkz_file_prefix,
+                                 fix_co2 = fix_co2_year, save = save_pkzs,
+                                 show_progress_bar = show_progress_bar,
+                                 nutri_cycle = allom_nutri, light_competition = True)
         else:
-            grid.run_caete(start_date, end_date, spinup=loops,
-                        pkz_file_prefix=pkz_file_prefix,
-                        show_progress_bar = show_progress_bar,
-                        fix_co2=fix_co2_year, save=save_pkzs)
+            grid.run_caete(start_date = start_date_str, end_date = end_date_str,
+                           spinup = loops, pkz_file_prefix = pkz_file_prefix,
+                           show_progress_bar = show_progress_bar, fix_co2 = fix_co2_year,
+                           save = save_pkzs)
 
             # TODO nutry_cycle? light_competition?
 
         return grid
 
-    def run_main_spinup_2(self, start_date: str = '19790101', end_date: str = '19891231',
-                        pkz_file_prefix: str = "spin2", loops: int = 35,
-                        fix_co2_year: str = '1980',
-                        save_pkzs: bool = True) -> list:
+    def run_main_spinup_2(self, start_date_str: str = '19790101',
+                          end_date_str: str = '19891231',
+                          pkz_file_prefix: str = "spin2", loops: int = 35,
+                          fix_co2_year: str = '1980', save_pkzs: bool = True) -> list:
 
-        # Check if climatology input data is available for all gridcells
-        if not self.input_data_was_checked:
-            self._check_climatology_inputs_for_gridcells_and_dates()
+        # Check if gridcells climate pbz2 inputs are available and dates are valid
+        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
 
         logger.info("Running main spinup 2...")
         t0 = time.perf_counter()
@@ -867,8 +936,8 @@ class CAETERun:
                 self._apply_main_spinup_2,
                 allom = self.allom,
                 allom_nutri = self.allom_nutri,
-                start_date = start_date,
-                end_date = end_date,
+                start_date_str = start_date_str,
+                end_date_str = end_date_str,
                 pkz_file_prefix = pkz_file_prefix,
                 loops = loops,
                 fix_co2_year = fix_co2_year,
@@ -890,42 +959,44 @@ class CAETERun:
     # ---------------------------
 
     @staticmethod
-    def _apply_run_experiment(grid: grd, start_date: str, end_date: str,
-                            allom: bool, allom_nutri: bool,
-                            show_progress_bar: bool, pkz_file_prefix: str,
-                            save_pkzs: bool) -> grd:
+    def _apply_run_experiment(grid: grd, start_date_str: str, end_date_str: str,
+                              allom: bool, allom_nutri: bool, show_progress_bar: bool,
+                              pkz_file_prefix: str, save_pkzs: bool) -> grd:
 
         if allom:
-            grid.run_caete_allom(start_date, end_date, save = save_pkzs,
-                                pkz_file_prefix = pkz_file_prefix,
-                                show_progress_bar = show_progress_bar,
-                                nutri_cycle = allom_nutri)
+            grid.run_caete_allom(start_date = start_date_str, end_date = end_date_str,
+                                 save = save_pkzs, pkz_file_prefix = pkz_file_prefix,
+                                 show_progress_bar = show_progress_bar,
+                                 nutri_cycle = allom_nutri)
         else:
-            grid.run_caete(start_date, end_date, save = save_pkzs,
-                        show_progress_bar = show_progress_bar,
-                        pkz_file_prefix = pkz_file_prefix)
+            grid.run_caete(start_date = start_date_str, end_date = end_date_str,
+                           save = save_pkzs, show_progress_bar = show_progress_bar,
+                           pkz_file_prefix = pkz_file_prefix)
         return grid
 
     def run_experiment(self, run_break_dates_ranges: list, pkz_file_prefix: str = "exp",
                        save_pkzs: bool = True) -> list:
 
-        # Check if climatology input data is available for all gridcells
-        if not self.input_data_was_checked:
-            self._check_climatology_inputs_for_gridcells_and_dates()
+        # Get first and last experiment dates
+        start_date_str = run_break_dates_ranges[0][0]
+        end_date_str = run_break_dates_ranges[-1][-1]
+
+        # Check if gridcells climate pbz2 inputs are available and dates are valid
+        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
 
         logger.info("Running experiment...")
         t0 = time.perf_counter()
 
         for date_range in tqdm(run_break_dates_ranges, desc="Running experiment", unit="date range"):
-            start_date = date_range[0]
-            end_date = date_range[1]
-            logger.info(f"Running experiment for interval {start_date}-{end_date}")
+            start_date_str = date_range[0]
+            end_date_str = date_range[1]
+            logger.info(f"Running experiment for interval {start_date_str}-{end_date_str}")
             self.gridcell_objs = self._apply_func_to_gridcell_objs(
                 self.gridcell_objs,
                 func = partial(
                     self._apply_run_experiment,
-                    start_date = start_date,
-                    end_date = end_date,
+                    start_date_str = start_date_str,
+                    end_date_str = end_date_str,
                     allom = self.allom,
                     allom_nutri = self.allom_nutri,
                     pkz_file_prefix = pkz_file_prefix,

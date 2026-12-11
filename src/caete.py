@@ -1230,7 +1230,8 @@ class grd:
                 self.save = False
             
             # Iterate days
-            steps_iterable = tqdm(range(steps.size), unit="days") if spinup > 0 and show_progress_bar else range(steps.size)
+            # steps_iterable = tqdm(range(steps.size), unit="days") if spinup > 0 and show_progress_bar else range(steps.size)
+            steps_iterable = range(steps.size)
             for step in steps_iterable:
 
                 if fix_co2_p:
