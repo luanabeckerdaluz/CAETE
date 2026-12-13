@@ -56,11 +56,8 @@ def _list_all_pkz_files_from_gridcell(gridcell_folderpath: Path):
     """Function to list all pkz files from a gridcell folder."""
 
     # spin_filename_format = re.compile(r"spin(\d+)\.pkz$")
-
-    # TODO ver formato?
-    
     spin_filename_format = re.compile(r".*\.pkz$")
-    
+
     # List all pkz files from a gridcell folder
     files = []
     for path in gridcell_folderpath.iterdir():
@@ -89,6 +86,14 @@ def _list_experiment_or_spinup_pkz_files_from_gridcell(gridcell_folderpath: Path
 
     # List all pkz files from a gridcell folder
     all_pkz_files = _list_all_pkz_files_from_gridcell(gridcell_folderpath)
+
+    # TODO - Pessoa escolhe aqui qual dos prefixos quer processar?
+    # Exemplo
+    #   Prefix "spin1" - 10 files
+    #   Prefix "spin2" - 32 files
+    #   Prefix "exp1"  - 8 files
+    #   Prefix "exp2"  - 8 files
+    #
 
     # Separate pkz files into experiment and spinup
     pkzs_experiment_filenames = []
@@ -900,6 +905,30 @@ class CAETEOutputs:
 # -------------------
 
 def main() -> None:
+
+    # # Hoje allom
+    # 'cawood', 'cfroot', 'cleaf', 'evapm', 'ls', 'photo'
+    
+    # # Hoje no não allom
+    # 'aleaf', 'amp', 'aresp', 'aroot', 'awood', 'awood', 'c', 'c4', 'cawood', 'cfroot', 'cleaf', 'csoil', 'cue', 'cwd', 'evapm', 'froot', 'g1', 'hresp', 'inorg', 'lai', 'leaf', 'litter', 'ls', 'nmin', 'npp', 'nupt', 'ocp', 'org', 'pdia', 'photo', 'pmin', 'pupt', 'rcm', 'resopfrac', 'root', 'runom', 'sla', 'sorbed', 'sto', 'tleaf', 'troot', 'twood', 'upt', 'vcmax', 'wood', 'wsoil', 'wue'
+
+    # Pelo pkz hoje:
+    # ['tsoil', 'litter_l', 'cwd', 'litter_fr', 'c_cost', 'wsoil', 'evapm', 'emaxm', 'runom', 'photo', 'npp', 'lai', 'rcm', 'hresp', 'inorg_n', 'inorg_p', 'sorbed_p', 'nmin', 'pmin', 'rm', 'rg', 'wue', 'cawood', 'cfroot', 'cleaf', 'ls']
+
+
+
+    # Tem todos
+    # cawood, cfroot cleaf evapm ls photo
+
+    # Só tem no nutry_cycle e falta no pkz:
+    # 'aleaf', 'amp', 'aresp', 'aroot', 'awood', 'c', 'c4', 'csoil', 'cue', 'froot', 'g1', 'inorg', 'leaf', 'litter', 'nupt', 'ocp', 'org', 'pdia', 'pupt', 'resopfrac', 'root', 'sla', 'sorbed', 'sto', 'tleaf', 'troot', 'twood', 'upt', 'vcmax', 'wood'
+
+    # # Só tem no pkz e falta nos outros:
+    # ['tsoil', 'litter_l', 'litter_fr', 'c_cost', 'emaxm', 'inorg_n', 'inorg_p', 'sorbed_p', 'rm', 'rg']
+
+    # Dá pra por pkz do allom:
+    # nupt, vp_ocp? vp_ocp_allom pupt specific_la uptake_strategy vcmax
+
     AVAILABLE_OUTPUT_VARIABLES = {
     # id      Description         unit      var     daily
         'rsds'         : ['short_wav_rad_down', 'W m-2', True],
@@ -1013,7 +1042,7 @@ def main() -> None:
     }
 
 
-    # TODO filtrar AVAILABLE_OUTPUT_VARIABLES 
+    # TODO filtrar AVAILABLE_OUTPUT_VARIABLES
 
 
     # Print Header
@@ -1083,11 +1112,19 @@ def main() -> None:
     selected_variables = None
     selected_gridcells_ids = None
 
+    available_vars = [
+        # f"{k:<12} | {v[0]} ({v[1]})"
+        k
+        for k, v in AVAILABLE_OUTPUT_VARIABLES.items()
+        if k in o.available_daily_variables
+    ]
+    print(available_vars)
+
     # When generating netcdfs, ask user for variable names to process
     if op == "Generate netcdf files for some variables":
         # User select netcdf variables to be generated
         selected_variables = inquirer.fuzzy(
-            message="Type to filter and press TAB to select. You can select multiple variables!",
+            message="Type to filter | TAB to toggle select | Ctrl+A to select all.",
             choices=[
                 Choice(value=k, name=f"{k:<12} | {v[0]} ({v[1]})")
                 for k, v in AVAILABLE_OUTPUT_VARIABLES.items()

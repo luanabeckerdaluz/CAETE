@@ -1,6 +1,7 @@
 docs/_build
 *.log
 src/global.f90
+tests/__pycache__
 
 src/*.o
 src/*.mod
