@@ -55,7 +55,7 @@ if __name__ == "__main__":
 
 
     # # Run experiment 1
-    # dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.pbz2_inputs_folder_path.parts else rbrk[1]
+    # dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.input_climatology else rbrk[1]
     # dates_ranges = dates_ranges[0:5]
 
     # c.load_gridcells_state("main_spinup_2_post_state.pkz")
@@ -68,7 +68,7 @@ if __name__ == "__main__":
 
 
     # # Run experiment 2
-    # dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.pbz2_inputs_folder_path.parts else rbrk[1]
+    # dates_ranges = rbrk[0] if "HISTORICAL-RUN" in c.input_climatology else rbrk[1]
     # dates_ranges = dates_ranges[1:3]
 
     # c.load_gridcells_state("main_spinup_2_post_state.pkz")

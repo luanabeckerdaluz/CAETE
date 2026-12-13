@@ -104,15 +104,17 @@ class CAETERun:
         self._ask_caete_version()
 
         # Init inputs variables
-        self.tsoil = None
-        self.ssoil = None
-        self.hsoil = None
-        self.stime = None
-        self.co2_data = None
-        self.co2_filepath: Path = None
-        self.pbz2_inputs_folder_path: Path = None
-        self.clim_metadata_filepath: Path = None
-        self.run_breaks: list = None
+        self.input_tsoil = None
+        self.input_ssoil = None
+        self.input_hsoil = None
+        self.input_stime = None
+        self.input_co2_data = None
+        self.input_co2_filepath: Path = None
+        self.input_pbz2_files_folder_path: Path = None
+        self.input_clim_metadata_filepath: Path = None
+        self.input_is_sombrero: bool = False
+        self.input_climatology: str = None
+        self.input_default_climatology: str = "HISTORICAL-RUN"
 
         # PLS variables
         self.pls_table = None
@@ -144,8 +146,6 @@ class CAETERun:
                 logger.error(error_msg)
                 raise NotADirectoryError(error_msg)
 
-            # TODO Load existing PLS table and last state
-
             pls_table_path_folder_list = sorted(new_run_outputs_path.glob("pls_attrs*.csv"))
             last_state_path_folder_list = sorted(new_run_outputs_path.glob(self.last_state_pkz_filename))
             if len(pls_table_path_folder_list) == 0 or len(last_state_path_folder_list) == 0:
@@ -174,14 +174,14 @@ class CAETERun:
             self.pls_table_traits = self.pls_table.shape[0]
             self.npls = self.pls_table.shape[1]
 
-            # Load gridcells state
+            # Load gridcells last state
             self.load_gridcells_state(self.last_state_pkz_filename)
 
             # Read run name from output folder
             self.run_name = self.run_outputs_path.name
 
             # Load stime
-            self.stime = self.gridcell_objs[0].stime
+            self.input_stime = self.gridcell_objs[0].stime
 
         # Otherwise, let's create a new run output folder.
         # So, ask user for run_name, region/gridcells and input data
@@ -190,7 +190,8 @@ class CAETERun:
             self._ask_run_name()
             self._ask_gridcells()
             self._ask_input_data()
-            self._create_run_output_folder()
+            # Create run output folder
+            self.run_outputs_path.mkdir(parents=True, exist_ok=True)
             self.log_file_path = self.run_outputs_path / self.log_filename
             setup_worker_file_logger(self.log_file_path)
             self._create_pls_table()
@@ -203,7 +204,7 @@ class CAETERun:
         logger.debug(f"  Output folder path: '{self.run_outputs_path}'")
         logger.debug(f"  Number of PLSs: {self.npls}")
         logger.debug(f"  PLS table traits: {self.pls_table_traits}")
-        logger.debug(f"  Climate inputs folder path: '{self.pbz2_inputs_folder_path}'")
+        logger.debug(f"  Climate inputs folder path: '{self.input_pbz2_files_folder_path}'")
         logger.debug(f"  CAETÊ version: '{self.version}'")
         if len(self.gridcell_objs) > 10:
             logger.debug(f"  Gridcells: {len(self.gridcell_objs)} (too many to list)")
@@ -265,9 +266,6 @@ class CAETERun:
         elif self.version == "allom + nutry_cycle":
             self.allom = True
             self.allom_nutri = True
-
-    def _create_run_output_folder(self):
-        self.run_outputs_path.mkdir(parents=True, exist_ok=True)
 
     def _format_duration(self, seconds: float) -> str:
         if seconds >= 3600:
@@ -396,16 +394,19 @@ class CAETERun:
         """Function to load climatology, co2 and soil inputs"""
 
         #
-        # Check if user are running on Sombrero. Then set variables:
-        #   'co2_filepath'
-        #   'pbz2_inputs_folder_path'
-        #   'clim_metadata_filepath'
-        #   'run_breaks'
+        # Check if user are running on Sombrero. Then set important input
+        # ...variables.
         #
 
         hostname = os.uname().nodename.split(".")[0]
 
+        # Start chosen climatology with "HISTORICAL-RUN"
+        chosen_climatology = self.input_default_climatology
+        is_sombrero = False
+
         if hostname == "sombrero":
+            is_sombrero = True
+
             sombrero_input_data_path = Path("/home/amazonfaceme/shared_data/").resolve()
             logger.debug(f"You are running CAETÊ on Sombrero! Using climatology input data from '{sombrero_input_data_path}' folder!")
 
@@ -423,6 +424,9 @@ class CAETERun:
                 "IPSL-CM5A-LR",
                 "MIROC5"
             ]
+
+            assert sombrero_climatologies[0] == self.input_default_climatology
+
             # Check if sombrero_climatologies folders exists
             for climatology_folder in sombrero_climatologies:
                 climatology_path = sombrero_input_data_path / climatology_folder
@@ -443,25 +447,30 @@ class CAETERun:
             # Now we can access climatology data
             climatology_input_path = sombrero_input_data_path / climatology
 
+            # Set chosen climatology
+            chosen_climatology = climatology
+
             # Set variables based on climatology
             if climatology == "HISTORICAL-RUN":
+
+                assert chosen_climatology == self.input_default_climatology
+
                 co2_filepath = sombrero_input_data_path / "co2" / "historical_CO2_annual_1765_2018.txt"
                 pbz2_inputs_folder_path = climatology_input_path
                 clim_metadata_filepath = pbz2_inputs_folder_path / "ISIMIP_HISTORICAL_METADATA.pbz2"
-                run_breaks = rbrk[0]
             else:
                 co2_filepath = climatology_input_path / f"co2-{climatology}-historical.txt"
                 pbz2_inputs_folder_path = climatology_input_path / "historical"
                 clim_metadata_filepath = pbz2_inputs_folder_path / f"{climatology}-historical_METADATA.pbz2"
-                run_breaks = rbrk[1]
         else:
             local_inputs_path = project_root / "input"
             logger.debug(f"Using local climatology input data from '{local_inputs_path}' folder!")
 
+            assert chosen_climatology == self.input_default_climatology
+
             co2_filepath = local_inputs_path / "co2" / "historical_CO2_annual_1765_2018.txt"
-            pbz2_inputs_folder_path = local_inputs_path / "HISTORICAL-RUN"
+            pbz2_inputs_folder_path = local_inputs_path / chosen_climatology
             clim_metadata_filepath = pbz2_inputs_folder_path / "ISIMIP_HISTORICAL_METADATA.pbz2"
-            run_breaks = rbrk[0]
 
         #
         # Read stime, co2 data and soil data
@@ -504,15 +513,16 @@ class CAETERun:
         )
 
         # Set self input variables:
-        self.tsoil = tsoil
-        self.ssoil = ssoil
-        self.hsoil = hsoil
-        self.stime = stime
-        self.co2_data = co2_data
-        self.co2_filepath = co2_filepath
-        self.pbz2_inputs_folder_path = pbz2_inputs_folder_path
-        self.clim_metadata_filepath = clim_metadata_filepath
-        self.run_breaks = run_breaks
+        self.input_tsoil = tsoil
+        self.input_ssoil = ssoil
+        self.input_hsoil = hsoil
+        self.input_stime = stime
+        self.input_co2_data = co2_data
+        self.input_co2_filepath = co2_filepath
+        self.input_pbz2_files_folder_path = pbz2_inputs_folder_path
+        self.input_clim_metadata_filepath = clim_metadata_filepath
+        self.input_climatology = chosen_climatology
+        self.input_is_sombrero = is_sombrero
 
     def _validate_start_and_end_dates_strings(self, start_date_str: str, end_date_str: str):
         # Try to convert start date
@@ -569,12 +579,12 @@ class CAETERun:
             start_date_str_cftime, end_date_str_cftime = self._validate_start_and_end_dates_strings(start_date_str, end_date_str)
 
             # Climate dates integers from stime
-            clim_first_date_int = self.stime['time_index'][0]
-            clim_last_date_int = self.stime['time_index'][-1]
+            clim_first_date_int = self.input_stime['time_index'][0]
+            clim_last_date_int = self.input_stime['time_index'][-1]
 
             # Convert climate dates to cftime objects
-            clim_start_date_cftime = cftime.num2date(clim_first_date_int, self.stime['units'], self.stime['calendar'])
-            clim_end_date_cftime = cftime.num2date(clim_last_date_int, self.stime['units'], self.stime['calendar'])
+            clim_start_date_cftime = cftime.num2date(clim_first_date_int, self.input_stime['units'], self.input_stime['calendar'])
+            clim_end_date_cftime = cftime.num2date(clim_last_date_int, self.input_stime['units'], self.input_stime['calendar'])
 
             # Convert climate dates to strings
             clim_first_date_str = clim_start_date_cftime.strftime(self.caete_date_format)
@@ -684,18 +694,33 @@ class CAETERun:
             logger.error(error_msg)
             raise FileNotFoundError(error_msg)
 
-        # Load pkz
+        # Load pkz with gridcells states
         logger.info(f"Reading gridcells objects from state file: {state_pkz_path}...")
         loaded_gridcell_objs = joblib.load(state_pkz_path)
         logger.success(f"State restored from state file {state_pkz_path}!")
 
-        # TODO se self.gridcells_objs já existir, comparar tamanho e grids XY
+        # Check if loaded gridcell objs are a list with grd
+        if not isinstance(loaded_gridcell_objs, list) or not all(isinstance(item, grd) for item in loaded_gridcell_objs):
+            error_msg = "loaded_gridcell_objs must be a list of grd instances!"
+            logger.error(error_msg)
+            raise TypeError(error_msg)
 
+        # In case self.gridcell_objs already exists, check if gridcells ids are the same
+        current_gridcells_ids = sorted([grd.xyname for grd in self.gridcell_objs])
+        new_gridcells_ids = sorted([grd.xyname for grd in loaded_gridcell_objs])
+        if current_gridcells_ids != new_gridcells_ids:
+            error_msg = (
+                f"Gridcells mismatch between current run ({len(current_gridcells_ids)}) "
+                f"and loaded state ({len(new_gridcells_ids)})!"
+            )
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+            
         # Valid gridcells objects loaded! So set self.gridcell_objs
         self.gridcell_objs = loaded_gridcell_objs
 
         # Set pbz2_inputs_folder_path from grd first object
-        self.pbz2_inputs_folder_path = self.gridcell_objs[0].input_fpath.parent
+        self.input_pbz2_files_folder_path = self.gridcell_objs[0].input_fpath.parent
 
     # -------------------------------------
     # Function to apply a func to gridcells
@@ -752,13 +777,13 @@ class CAETERun:
             self.gridcell_objs,
             func = partial(
                 self._apply_start_gridcells,
-                pbz2_inputs_folder_path = self.pbz2_inputs_folder_path,
-                stime = self.stime,
-                co2_data = self.co2_data,
+                pbz2_inputs_folder_path = self.input_pbz2_files_folder_path,
+                stime = self.input_stime,
+                co2_data = self.input_co2_data,
                 pls_table = self.pls_table,
-                tsoil = self.tsoil,
-                ssoil = self.ssoil,
-                hsoil = self.hsoil
+                tsoil = self.input_tsoil,
+                ssoil = self.input_ssoil,
+                hsoil = self.input_hsoil
             ),
             log_file_path = self.log_file_path
         )
@@ -976,6 +1001,11 @@ class CAETERun:
 
     def run_experiment(self, run_break_dates_ranges: list, pkz_file_prefix: str = "exp",
                        save_pkzs: bool = True) -> list:
+
+        # TODO lidar run breaks baseado em
+        # self.input_climatology = chosen_climatology
+        # self.input_is_sombrero = is_sombrero
+        # self.input_default_climatology
 
         # Get first and last experiment dates
         start_date_str = run_break_dates_ranges[0][0]

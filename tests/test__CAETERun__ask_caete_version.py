@@ -1,15 +1,4 @@
-from unittest.mock import MagicMock
 import pytest
-from loguru import logger
-from CAETERun import CAETERun
-
-
-def _mock_questionary(monkeypatch, return_value, method="select"):
-    mock_question = MagicMock()
-    mock_question.ask.return_value = return_value
-    mock_method = MagicMock(return_value=mock_question)
-    monkeypatch.setattr(f"CAETERun.questionary.{method}", mock_method)
-    return mock_method
 
 
 @pytest.mark.parametrize(
@@ -20,10 +9,10 @@ def _mock_questionary(monkeypatch, return_value, method="select"):
         ("nutry cycle", False, False),
     ],
 )
-def test_ask_caete_version_all_valid_modes(
-    monkeypatch, caete_runner, selected, expected_allom, expected_allom_nutri
+def test__ask_caete_version__all_valid_modes(
+    _mock_questionary, caete_runner, selected, expected_allom, expected_allom_nutri
 ):
-    _mock_questionary(monkeypatch, return_value = selected, method = "select")
+    _mock_questionary(return_value = selected, method = "select")
 
     caete_runner._ask_caete_version()
 
@@ -32,8 +21,8 @@ def test_ask_caete_version_all_valid_modes(
     assert caete_runner.allom_nutri is expected_allom_nutri
 
 
-def test_ask_caete_version_choices_structure(monkeypatch, caete_runner):
-    mock_select = _mock_questionary(monkeypatch, return_value = "allom", method = "select")
+def test__ask_caete_version__choices(caete_runner, _mock_questionary):
+    mock_select = _mock_questionary(return_value = "allom", method = "select")
 
     caete_runner._ask_caete_version()
 
@@ -47,10 +36,10 @@ def test_ask_caete_version_choices_structure(monkeypatch, caete_runner):
     ]
 
 
-def test_ask_caete_version_aborted_raises_system_exit(
-    monkeypatch, caete_runner, loguru_records
+def test__ask_caete_version__aborted_raises_system_exit(
+    _mock_questionary, caete_runner, loguru_records
 ):
-    _mock_questionary(monkeypatch, return_value = None, method = "select")
+    _mock_questionary(return_value = None, method = "select")
 
     with pytest.raises(SystemExit, match="Execution aborted by user"):
         caete_runner._ask_caete_version()

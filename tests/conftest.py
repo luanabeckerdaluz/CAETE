@@ -1,7 +1,7 @@
 # tests/conftest.py
 import pytest
 from loguru import logger
-
+from unittest.mock import MagicMock
 from CAETERun import CAETERun
 
 
@@ -23,3 +23,15 @@ def loguru_records():
         yield records
     finally:
         logger.remove(sink_id)
+
+
+@pytest.fixture
+def _mock_questionary(monkeypatch):
+    def _factory(return_value, method="select"):
+        mock_question = MagicMock()
+        mock_question.ask.return_value = return_value
+        mock_method = MagicMock(return_value=mock_question)
+        monkeypatch.setattr(f"CAETERun.questionary.{method}", mock_method)
+        return mock_method
+
+    return _factory
