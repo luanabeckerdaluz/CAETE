@@ -141,8 +141,9 @@ module photo_par
 end module photo_par"""
 
 
+project_root = Path(__file__).resolve().parents[1]
+global_filepath = project_root / "fortran_modules" / "global.f90"
 
-root = Path(os.getcwd()).resolve()
-with open(f"{root}/global.f90", 'w') as fh:
+with open(global_filepath, 'w') as fh:
     fh.write(global_f90)
     

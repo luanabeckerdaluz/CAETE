@@ -20,9 +20,18 @@ PYEXEC = python
 F2PY = $(PYEXEC) -m numpy.f2py
 MODNAME = caete_module
 INTERFACES = $(MODNAME).pyf
+SRC_DIR = fortran_modules
 
 # Sources for compilation in run mode (F2PY)
-sources = global.f90 funcs.f90 soil_dec.f90 cc.f90 allocation.f90 alloc3.f90 productivity.f90 budget.f90 budget_allom.f90
+sources = $(SRC_DIR)/global.f90 \
+          $(SRC_DIR)/funcs.f90 \
+          $(SRC_DIR)/soil_dec.f90 \
+          $(SRC_DIR)/cc.f90 \
+          $(SRC_DIR)/allocation.f90 \
+          $(SRC_DIR)/alloc3.f90 \
+          $(SRC_DIR)/productivity.f90 \
+          $(SRC_DIR)/budget.f90 \
+          $(SRC_DIR)/budget_allom.f90
 
 # FLAGS DE REPRODUTIBILIDADE NUMÉRICA
 # -fno-unsafe-math-optimizations: Desativa otimizações que podem violar padrões IEEE
