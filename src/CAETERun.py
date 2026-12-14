@@ -524,26 +524,8 @@ class CAETERun:
         self.input_climatology = chosen_climatology
         self.input_is_sombrero = is_sombrero
 
-    def _validate_start_and_end_dates_strings(self, start_date_str: str, end_date_str: str):
-        # Try to convert start date
-        try:
-            start_date_cftime = cftime.datetime.strptime(start_date_str, self.caete_date_format, calendar="standard")
-        except (ValueError, TypeError) as exc:
-            error_msg = f"Invalid start date '{start_date_str}'. Expected format is 'YYYY-MM-DD'."
-            logger.error(error_msg)
-            raise ValueError(error_msg) from exc
-
-        # Try to convert end date
-        try:
-            end_date_cftime = cftime.datetime.strptime(end_date_str, self.caete_date_format, calendar="standard")
-        except (ValueError, TypeError) as exc:
-            error_msg = f"Invalid end date '{end_date_str}'. Expected format is 'YYYY-MM-DD'."
-            logger.error(error_msg)
-            raise ValueError(error_msg) from exc
-
-        return start_date_cftime, end_date_cftime
-
-    def _check_climatology_inputs_for_gridcells_and_dates(self, start_date_str: str = None,
+    def _check_climatology_inputs(self,
+                                                          start_date_str: str = None,
                                                           end_date_str: str = None,
                                                           check_dates: bool = True):
 
@@ -575,8 +557,29 @@ class CAETERun:
         # Only check if start and end dates are available on input data if check_dates == True
         if check_dates:
 
+            #
             # Validate and convert parameters dates strings to cftime dates
-            start_date_str_cftime, end_date_str_cftime = self._validate_start_and_end_dates_strings(start_date_str, end_date_str)
+            #
+
+            # Try to convert start date
+            try:
+                start_date_str_cftime = cftime.datetime.strptime(start_date_str, self.caete_date_format, calendar="standard")
+            except (ValueError, TypeError) as exc:
+                error_msg = f"Invalid start date '{start_date_str}'. Expected format is 'YYYY-MM-DD'."
+                logger.error(error_msg)
+                raise ValueError(error_msg) from exc
+    
+            # Try to convert end date
+            try:
+                end_date_str_cftime = cftime.datetime.strptime(end_date_str, self.caete_date_format, calendar="standard")
+            except (ValueError, TypeError) as exc:
+                error_msg = f"Invalid end date '{end_date_str}'. Expected format is 'YYYY-MM-DD'."
+                logger.error(error_msg)
+                raise ValueError(error_msg) from exc
+
+            #
+            # Validate and convert climate stime int dates to cftime dates
+            #
 
             # Climate dates integers from stime
             clim_first_date_int = self.input_stime['time_index'][0]
@@ -591,6 +594,10 @@ class CAETERun:
             clim_last_date_str = clim_end_date_cftime.strftime(self.caete_date_format)
 
             error_messages = []
+
+            #
+            # Compare parameters dates and available input climate dates
+            #
 
             # Check if start date that user set is earlier than climate first available date
             if start_date_str_cftime < clim_start_date_cftime:
@@ -665,7 +672,7 @@ class CAETERun:
 
         # Check if 'state_basename' is a valid filename (with or without .pkz)
         stem = state_basename[:-4] if state_basename.endswith(".pkz") else state_basename
-        if not re.fullmatch(r"[A-Za-z0-9_]+", stem):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", stem):
             error_msg = f"Invalid state name: {state_basename!r}"
             logger.error(error_msg)
             raise ValueError(error_msg)
@@ -794,7 +801,7 @@ class CAETERun:
         # Check if climatology input data is available for all gridcells
 
         # Check if gridcells climate pbz2 inputs are available and dates are valid
-        self._check_climatology_inputs_for_gridcells_and_dates(check_dates = False)
+        self._check_climatology_inputs(check_dates = False)
 
         # Always after initialize gridcells or run spinup or experiment, save
         # ...gridcells objects last state
@@ -824,7 +831,7 @@ class CAETERun:
                         end_date_str: str = '19830101') -> list:
 
         # Check if gridcells climate pbz2 inputs are available and dates are valid
-        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
+        self._check_climatology_inputs(start_date_str, end_date_str)
 
         logger.info("Running soil spinup...")
         t0 = time.perf_counter()
@@ -883,7 +890,7 @@ class CAETERun:
                         save_pkzs: bool = False) -> list:
 
         # Check if gridcells climate pbz2 inputs are available and dates are valid
-        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
+        self._check_climatology_inputs(start_date_str, end_date_str)
 
         logger.info("Running main spinup 1...")
         t0 = time.perf_counter()
@@ -950,7 +957,7 @@ class CAETERun:
                           fix_co2_year: str = '1980', save_pkzs: bool = True) -> list:
 
         # Check if gridcells climate pbz2 inputs are available and dates are valid
-        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
+        self._check_climatology_inputs(start_date_str, end_date_str)
 
         logger.info("Running main spinup 2...")
         t0 = time.perf_counter()
@@ -1012,7 +1019,7 @@ class CAETERun:
         end_date_str = run_break_dates_ranges[-1][-1]
 
         # Check if gridcells climate pbz2 inputs are available and dates are valid
-        self._check_climatology_inputs_for_gridcells_and_dates(start_date_str, end_date_str)
+        self._check_climatology_inputs(start_date_str, end_date_str)
 
         logger.info("Running experiment...")
         t0 = time.perf_counter()

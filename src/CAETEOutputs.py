@@ -870,6 +870,11 @@ class CAETEOutputs:
             ds = ds.rio.write_grid_mapping(inplace=False)
 
             # ---------- 6) Salvar ----------
+
+            # TODO traduzir
+
+            # TODO mudar days since 1979
+
             encoding = {
                 var_name: {"zlib": True, "complevel": 4, "dtype": "float32"},
                 "lat": {"dtype": "float32"},
