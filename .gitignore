@@ -1,6 +1,6 @@
 docs/_build
 *.log
-src/global.f90
+src/fortran_modules/global.f90
 __pycache__/
 
 src/*.o

@@ -146,6 +146,9 @@ class CAETERun:
                 logger.error(error_msg)
                 raise NotADirectoryError(error_msg)
 
+            # At this point, new_run_outputs_path is valid. So this folder must
+            # ... cointain a pls table and a last state pkz file. Try to read...
+
             pls_table_path_folder_list = sorted(new_run_outputs_path.glob("pls_attrs*.csv"))
             last_state_path_folder_list = sorted(new_run_outputs_path.glob(self.last_state_pkz_filename))
             if len(pls_table_path_folder_list) == 0 or len(last_state_path_folder_list) == 0:
@@ -161,8 +164,12 @@ class CAETERun:
                 raise FileNotFoundError(error_msg)
 
             # At this point, loaded output folder is valid, because it contains
-            # ... PLS table CSV file and the last state file. So, load these files
+            # ... PLS table CSV file and the last state file. So, load these files.
+
             self.run_outputs_path = new_run_outputs_path
+
+            # Read run name from output folder
+            self.run_name = self.run_outputs_path.name
 
             # Setup lof file to the log inside this loaded folder
             self.log_file_path = self.run_outputs_path / self.log_filename
@@ -177,24 +184,43 @@ class CAETERun:
             # Load gridcells last state
             self.load_gridcells_state(self.last_state_pkz_filename)
 
-            # Read run name from output folder
-            self.run_name = self.run_outputs_path.name
-
             # Load stime
             self.input_stime = self.gridcell_objs[0].stime
 
         # Otherwise, let's create a new run output folder.
-        # So, ask user for run_name, region/gridcells and input data
-        # ... and create PLS table
+        # So, ask user for run_name, region/gridcells and input data (from
+        # ... local or Sombrero) and create PLS table.
+
+        # To init gridcells objects in self._start_gridcells_objects(),
+        # ... we need to know the gridcells objects (self._ask_gridcells()),
+        # ... we need stime, co2 data and the path to daily climate inputs
+        # ... (self._ask_input_data()), we need to load soil inputs
+        # ... (self._load_soil_inputs()) and we need to create a new PLS
+        # ... table (self._create_pls_table())
         else:
+            # User sets a run name (name of output folder)
             self._ask_run_name()
+
+            # Create gridcell objects (e.g. Run CAETE for a gridcell or biome)
             self._ask_gridcells()
+
+            # Load stime, co2 data and daily climate inputs
             self._ask_input_data()
+
+            # Load soil inputs
+            self._load_soil_inputs()
+
             # Create run output folder
             self.run_outputs_path.mkdir(parents=True, exist_ok=True)
+
+            # Setup log file
             self.log_file_path = self.run_outputs_path / self.log_filename
             setup_worker_file_logger(self.log_file_path)
+
+            # Create PLS table
             self._create_pls_table()
+
+            # Finally, init gridcell objects
             self._start_gridcells_objects()
 
         # Print parameters
@@ -389,9 +415,32 @@ class CAETERun:
     #  Input data
     # -------------------
 
+    def _load_soil_inputs(self):
+
+        """Function to load soil inputs"""
+
+        # Read soil and hydraulics inputs
+        tsoil = tuple(
+            np.load(project_root / "input" / "soil" / f"{n}.npy")
+            for n in ("ws", "fc", "wp")
+        )
+        ssoil = tuple(
+            np.load(project_root / "input" / "soil" / f"{n}.npy")
+            for n in ("sws", "sfc", "swp")
+        )
+        hsoil = tuple(
+            np.load(project_root / "input" / "hydra" / f"{n}.npy")
+            for n in ("theta_sat", "psi_sat", "soil_text")
+        )
+
+        # Set self input variables:
+        self.input_tsoil = tsoil
+        self.input_ssoil = ssoil
+        self.input_hsoil = hsoil
+
     def _ask_input_data(self):
 
-        """Function to load climatology, co2 and soil inputs"""
+        """Function to load climatology input data, stime and co2 data"""
 
         #
         # Check if user are running on Sombrero. Then set important input
@@ -472,11 +521,7 @@ class CAETERun:
             pbz2_inputs_folder_path = local_inputs_path / chosen_climatology
             clim_metadata_filepath = pbz2_inputs_folder_path / "ISIMIP_HISTORICAL_METADATA.pbz2"
 
-        #
-        # Read stime, co2 data and soil data
-        #
-
-        # Read stime from metadata
+        # Test if input files / folders exists
         if not pbz2_inputs_folder_path.exists():
             error_msg = f"Input folder not found: {pbz2_inputs_folder_path}"
             logger.error(error_msg)
@@ -485,37 +530,22 @@ class CAETERun:
             error_msg = f"Metadata file not found: {clim_metadata_filepath}"
             logger.error(error_msg)
             raise FileNotFoundError(error_msg)
+        if not co2_filepath.exists():
+            error_msg = f"CO2 file not found: {co2_filepath}"
+            logger.error(error_msg)
+            raise FileNotFoundError(error_msg)
+
+        # Load stime
         with bz2.BZ2File(clim_metadata_filepath, mode="r") as fh:
             clim_metadata = pkl.load(fh)
         stime = copy.deepcopy(clim_metadata[0])
         del clim_metadata
 
         # Read co2 data
-        if not co2_filepath.exists():
-            error_msg = f"CO2 file not found: {co2_filepath}"
-            logger.error(error_msg)
-            raise FileNotFoundError(error_msg)
         with open(co2_filepath) as fh:
             co2_data = fh.readlines()
 
-        # Read soil and hydraulics inputs
-        tsoil = tuple(
-            np.load(project_root / "input" / "soil" / f"{n}.npy")
-            for n in ("ws", "fc", "wp")
-        )
-        ssoil = tuple(
-            np.load(project_root / "input" / "soil" / f"{n}.npy")
-            for n in ("sws", "sfc", "swp")
-        )
-        hsoil = tuple(
-            np.load(project_root / "input" / "hydra" / f"{n}.npy")
-            for n in ("theta_sat", "psi_sat", "soil_text")
-        )
-
         # Set self input variables:
-        self.input_tsoil = tsoil
-        self.input_ssoil = ssoil
-        self.input_hsoil = hsoil
         self.input_stime = stime
         self.input_co2_data = co2_data
         self.input_co2_filepath = co2_filepath
@@ -525,9 +555,9 @@ class CAETERun:
         self.input_is_sombrero = is_sombrero
 
     def _check_climatology_inputs(self,
-                                                          start_date_str: str = None,
-                                                          end_date_str: str = None,
-                                                          check_dates: bool = True):
+                                  start_date_str: str = None,
+                                  end_date_str: str = None,
+                                  check_dates: bool = True):
 
         if check_dates is True and (start_date_str is None or end_date_str is None):
             error_msg = "INTERNAL ERROR: When 'check_dates' is True, you must set 'start_date_str' and 'end_date_str' parameters!"
@@ -568,7 +598,7 @@ class CAETERun:
                 error_msg = f"Invalid start date '{start_date_str}'. Expected format is 'YYYY-MM-DD'."
                 logger.error(error_msg)
                 raise ValueError(error_msg) from exc
-    
+
             # Try to convert end date
             try:
                 end_date_str_cftime = cftime.datetime.strptime(end_date_str, self.caete_date_format, calendar="standard")
@@ -712,17 +742,18 @@ class CAETERun:
             logger.error(error_msg)
             raise TypeError(error_msg)
 
-        # In case self.gridcell_objs already exists, check if gridcells ids are the same
-        current_gridcells_ids = sorted([grd.xyname for grd in self.gridcell_objs])
-        new_gridcells_ids = sorted([grd.xyname for grd in loaded_gridcell_objs])
-        if current_gridcells_ids != new_gridcells_ids:
-            error_msg = (
-                f"Gridcells mismatch between current run ({len(current_gridcells_ids)}) "
-                f"and loaded state ({len(new_gridcells_ids)})!"
-            )
-            logger.error(error_msg)
-            raise ValueError(error_msg)
-            
+        # Only when self.gridcell_objs already exists, check if gridcells ids are the same
+        if self.gridcell_objs is not None:
+            current_gridcells_ids = sorted([grd.xyname for grd in self.gridcell_objs])
+            new_gridcells_ids = sorted([grd.xyname for grd in loaded_gridcell_objs])
+            if current_gridcells_ids != new_gridcells_ids:
+                error_msg = (
+                    f"Gridcells mismatch between current run ({len(current_gridcells_ids)}) "
+                    f"and loaded state ({len(new_gridcells_ids)})!"
+                )
+                logger.error(error_msg)
+                raise ValueError(error_msg)
+
         # Valid gridcells objects loaded! So set self.gridcell_objs
         self.gridcell_objs = loaded_gridcell_objs
 
@@ -827,7 +858,8 @@ class CAETERun:
 
         return grid
 
-    def run_soil_spinup(self, start_date_str: str = '19790101',
+    def run_soil_spinup(self, 
+                        start_date_str: str | None = '19790101',
                         end_date_str: str = '19830101') -> list:
 
         # Check if gridcells climate pbz2 inputs are available and dates are valid
